@@ -90,6 +90,16 @@ class TokenIssuer
     public const DPOP_JKT_PREFIX = 'dpop_jkt:';
 
     /**
+     * Ability de una sesión de «equipo público» (`idle_seconds:900`): el
+     * refresh vence a esos segundos sin uso y cada uso lo extiende (§ 3.23).
+     * Va en el access Y en el refresh, y la rotación la hereda.
+     */
+    public const IDLE_PREFIX = 'idle_seconds:';
+
+    /** El campo del login que pide una sesión de equipo público. */
+    public const PUBLIC_DEVICE_FIELD = 'public_device';
+
+    /**
      * @param  bool|null  $rotateOnRefresh  null = `mk_director.auth.refresh.rotate_on_refresh`
      */
     public function __construct(
@@ -110,8 +120,55 @@ class TokenIssuer
         return $user->createToken(
             name: 'access',
             abilities: $payloadAbilities,
-            expiresAt: now()->addSeconds($this->accessTtl()),
+            expiresAt: now()->addSeconds($this->accessTtlFor(self::idleSecondsOf($abilities))),
         );
+    }
+
+    /**
+     * El TTL del access de una sesión: el del scope, y en una de equipo
+     * público nunca más que su inactividad. Es el `expires_in` que se informa.
+     */
+    public function accessTtlFor(?int $idleSeconds): int
+    {
+        return $idleSeconds !== null ? min($this->accessTtl(), $idleSeconds) : $this->accessTtl();
+    }
+
+    /**
+     * La inactividad que pide el pedido que abre la sesión: los segundos de
+     * `mk_director.auth.ttl.public_device_idle_seconds` (900) si trae
+     * `public_device` verdadero, o null. La validación del campo la hace cada
+     * entrada del controller ANTES de tocar nada (la clave, el código del 2FA,
+     * el enrolamiento, el vínculo social).
+     */
+    public function publicDeviceIdleSeconds(?Request $request): ?int
+    {
+        if ($request === null || ! $request->boolean(self::PUBLIC_DEVICE_FIELD)) {
+            return null;
+        }
+
+        return max(1, $this->readConfigInt('mk_director.auth.ttl.public_device_idle_seconds', 15 * 60));
+    }
+
+    /**
+     * Cada pedido autenticado de una sesión de equipo público extiende su
+     * refresh a `ahora + inactividad` (lo llama `mk.auth`). Un refresh ya
+     * vencido no revive: el `where` lo deja afuera. Una sesión normal no
+     * escribe nada.
+     */
+    public static function touchIdleSession(PersonalAccessToken $accessToken): void
+    {
+        $abilities = $accessToken->abilities ?? [];
+        $idle = self::idleSecondsOf($abilities);
+        $refreshId = self::linkedRefreshTokenId($abilities);
+
+        if ($idle === null || $refreshId === null) {
+            return;
+        }
+
+        self::tokenModelClass()::query()
+            ->whereKey($refreshId)
+            ->where('expires_at', '>', now())
+            ->update(['expires_at' => now()->addSeconds($idle)]);
     }
 
     /**
@@ -131,14 +188,21 @@ class TokenIssuer
     public function issueTokenPair(Authenticatable $user, ?Request $request = null): array
     {
         $jkt = $this->dpopBinding($user, $request);
+        $idle = $this->publicDeviceIdleSeconds($request);
+        // Recortada UNA vez acá: la marca la llevan los tokens y la usan la
+        // rotación y `touchIdleSession()` (estática, no ve el TTL del scope).
+        if ($idle !== null) {
+            $idle = min($idle, $this->refreshTtl());
+        }
         $family = Str::random(32);
-        $refresh = $this->issueRefreshToken($user, $family, $jkt);
+        $refresh = $this->issueRefreshToken($user, $family, $jkt, $idle);
 
         return [
             'access' => $this->issueAccessToken($user, [
                 self::refreshLinkAbility($refresh),
                 self::FAMILY_PREFIX.$family,
                 ...($jkt !== null ? [self::DPOP_JKT_PREFIX.$jkt] : []),
+                ...($idle !== null ? [self::IDLE_PREFIX.$idle] : []),
             ]),
             'refresh' => $refresh,
         ];
@@ -177,8 +241,10 @@ class TokenIssuer
      * @param  string|null  $family  la sesión a la que pertenece; null = suelto
      *                               (la primera rotación le asigna una).
      * @param  string|null  $dpopJkt  la huella DPoP a la que queda atado; null = suelto.
+     * @param  int|null  $idleSeconds  equipo público: vence a esos segundos sin uso
+     *                                 (nunca después del TTL del scope); null = normal.
      */
-    public function issueRefreshToken(Authenticatable $user, ?string $family = null, ?string $dpopJkt = null): string
+    public function issueRefreshToken(Authenticatable $user, ?string $family = null, ?string $dpopJkt = null, ?int $idleSeconds = null): string
     {
         $abilities = [self::REFRESH_ABILITY, $this->scopeAbilityFor($user)];
         if ($family !== null) {
@@ -187,11 +253,14 @@ class TokenIssuer
         if ($dpopJkt !== null) {
             $abilities[] = self::DPOP_JKT_PREFIX.$dpopJkt;
         }
+        if ($idleSeconds !== null) {
+            $abilities[] = self::IDLE_PREFIX.$idleSeconds;
+        }
 
         $token = $user->createToken(
             name: 'refresh',
             abilities: $abilities,
-            expiresAt: now()->addSeconds($this->refreshTtl()),
+            expiresAt: now()->addSeconds($this->refreshTtlFor($idleSeconds)),
         );
 
         return $token->plainTextToken;
@@ -366,6 +435,25 @@ class TokenIssuer
         return null;
     }
 
+    /**
+     * Los segundos de inactividad de una sesión de equipo público, o null si
+     * es una sesión normal.
+     *
+     * @param  array<int|string,mixed>  $abilities
+     */
+    public static function idleSecondsOf(array $abilities): ?int
+    {
+        foreach (self::flattenAbilities($abilities) as $ability) {
+            if (str_starts_with($ability, self::IDLE_PREFIX)) {
+                $seconds = substr($ability, strlen(self::IDLE_PREFIX));
+
+                return ctype_digit($seconds) && (int) $seconds > 0 ? (int) $seconds : null;
+            }
+        }
+
+        return null;
+    }
+
     /** `refresh_token_id:{id}` a partir del `<id>|<plaintext>` del refresh. */
     private static function refreshLinkAbility(string $refreshPlainText): string
     {
@@ -437,7 +525,7 @@ class TokenIssuer
      * @param  string  $expectedScope  Scope que el AuthController declara para esta ruta
      *                                 (e.g. `admin`). Previene escalación de scope vía refresh.
      * @param  Request|null  $request  el pedido del refresh, de donde sale la prueba DPoP.
-     * @return array{access_token: string, refresh_token: string, user_id: string}
+     * @return array{access_token: string, refresh_token: string, user_id: string, expires_in: int}
      *
      * @throws DpopProofException Si el token está atado y la prueba falta o no es de su clave,
      *                            o el scope exige DPoP y el token está suelto. El token
@@ -552,6 +640,7 @@ class TokenIssuer
 
         // Un refresh anterior a las familias estrena una con su propio id.
         $family = self::familyOf($abilities) ?? 'token-'.$tokenModel->getKey();
+        $idle = self::idleSecondsOf($abilities);
 
         if ($this->rotatesOnRefresh()) {
             // Rotar: el viejo queda como lápida (no se borra, para reconocerlo
@@ -562,9 +651,13 @@ class TokenIssuer
             $tokenModel->forceFill([
                 'abilities' => [...$tombstone, self::ROTATED_ABILITY, self::FAMILY_PREFIX.$family],
             ])->save();
-            $newRefreshPlaintext = $this->issueRefreshToken($user, $family, $jkt);
+            $newRefreshPlaintext = $this->issueRefreshToken($user, $family, $jkt, $idle);
         } else {
-            // Mantener el viejo (BC default).
+            // Mantener el viejo (BC default). En equipo público el refresh
+            // también es uso: se extiende igual que con un pedido.
+            if ($idle !== null) {
+                $tokenModel->forceFill(['expires_at' => now()->addSeconds($this->refreshTtlFor($idle))])->save();
+            }
             $newRefreshPlaintext = $refreshToken;
         }
 
@@ -573,12 +666,14 @@ class TokenIssuer
             self::refreshLinkAbility($newRefreshPlaintext),
             self::FAMILY_PREFIX.$family,
             ...($jkt !== null ? [self::DPOP_JKT_PREFIX.$jkt] : []),
+            ...($idle !== null ? [self::IDLE_PREFIX.$idle] : []),
         ]);
 
         return [
             'access_token' => $newAccess->plainTextToken,
             'refresh_token' => $newRefreshPlaintext,
             'user_id' => (string) $user->getAuthIdentifier(),
+            'expires_in' => $this->accessTtlFor($idle),
         ];
     }
 
@@ -641,6 +736,11 @@ class TokenIssuer
         }
 
         return $this->readConfigInt('mk_director.auth.ttl.refresh_seconds', 7 * 24 * 60 * 60);
+    }
+
+    private function refreshTtlFor(?int $idleSeconds): int
+    {
+        return $idleSeconds !== null ? min($this->refreshTtl(), $idleSeconds) : $this->refreshTtl();
     }
 
     private function readConfigInt(string $key, int $default): int

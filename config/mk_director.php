@@ -749,6 +749,11 @@ return [
             'access_seconds' => (int) env('MK_AUTH_TTL_ACCESS_SECONDS', 15 * 60),
             // TTL largo para refresh tokens. Default BC: 7 días.
             'refresh_seconds' => (int) env('MK_AUTH_TTL_REFRESH_SECONDS', 7 * 24 * 60 * 60),
+            // «Equipo público»: un login con `public_device: true` emite un
+            // refresh que vence a estos segundos SIN USO; cada pedido con el
+            // access (y cada refresh) lo extiende. Nunca más que el refresh del
+            // scope. Default: 15 minutos.
+            'public_device_idle_seconds' => (int) env('MK_AUTH_TTL_PUBLIC_DEVICE_IDLE_SECONDS', 15 * 60),
         ],
         'refresh' => [
             // Si `true`, el refresh_token se invalida después de cada uso

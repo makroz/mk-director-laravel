@@ -12,6 +12,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > `canMk()`**, y no avisa. El cableado correcto (`path repository` con symlink)
 > está en `docs/guides/ARRANQUE.md` del monorepo.
 
+## [UNRELEASED] — «Equipo público»: el refresh vence a los 15 minutos sin uso
+
+**Added**
+- El pedido que abre una sesión (login, `two-factor/challenge`, `two-factor/setup/confirm`, login social) acepta `public_device` (booleano,
+  opcional). Con `true`, el refresh vence a `mk_director.auth.ttl.public_device_idle_seconds` (env `MK_AUTH_TTL_PUBLIC_DEVICE_IDLE_SECONDS`,
+  default 900) sin uso, nunca después del TTL del scope, y el access no dura más que eso. Cada pedido que pasa `mk.auth` con el access de la
+  sesión, y cada refresh, lo extiende a `ahora + inactividad`; con rotación, el refresh nuevo hereda la marca. La marca viaja en los tokens
+  (ability `idle_seconds:{n}`, ya recortada al TTL del refresh del scope): sin migración. Un valor no booleano responde 422 antes de
+  tocar nada (la clave, el código del 2FA, el enrolamiento, el vínculo social).
+- `TokenIssuer::IDLE_PREFIX`, `idleSecondsOf()`, `touchIdleSession()`, `publicDeviceIdleSeconds()` y `accessTtlFor()`.
+  `issueRefreshToken()` recibe un cuarto argumento opcional `$idleSeconds`.
+
+**Changed**
+- `rotateRefreshToken()` devuelve además `expires_in`, y `POST /auth/refresh` informa ese valor (el TTL del access que emitió) en vez de leer
+  la config global.
+
+**Notes**
+- Sin la marca nada cambia: mismo TTL, mismas escrituras. Ver `DEVELOPER_GUIDE.md` § 3.23.6.
+
 ## [UNRELEASED] — Optimistic locking en el update (apagado por defecto)
 
 **Added**

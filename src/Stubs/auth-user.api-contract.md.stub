@@ -62,6 +62,9 @@
 }
 ```
 
+`public_device` (booleano, opcional): «equipo público». Con `true`, el refresh vence a los 15 minutos sin uso
+(`mk_director.auth.ttl.public_device_idle_seconds`) y cada pedido autenticado lo extiende.
+
 **Response 200** — single-level envelope. Payload envuelto en `data`:
 ```json
 {

@@ -1132,8 +1132,8 @@ estado de la cuenta. Medido en el piloto NetPizza, con la cadena HTTP real:
 
 | Token | Nombre | Abilities | TTL | Sirve para |
 |---|---|---|---|---|
-| Access | `access` | `auth_scope:{scope}` + `refresh_token_id:{id}` + `refresh_family:{f}` (+ `dpop_jkt:{huella}` si está atado, § 3.24) (+ las que pase el caller) | `ttl.access_seconds` (15 min) | Bearer en rutas con `mk.auth:{scope}` |
-| Refresh | `refresh` | `refresh` + `auth_scope:{scope}` + `refresh_family:{f}` (+ `dpop_jkt:{huella}`) | `ttl.refresh_seconds` (7 días), o el del scope (§ 3.23) | **Sólo** el body de `POST /auth/refresh` |
+| Access | `access` | `auth_scope:{scope}` + `refresh_token_id:{id}` + `refresh_family:{f}` (+ `dpop_jkt:{huella}` si está atado, § 3.24) (+ `idle_seconds:{n}` en equipo público, § 3.23.6) (+ las que pase el caller) | `ttl.access_seconds` (15 min); en equipo público, nunca más que la inactividad | Bearer en rutas con `mk.auth:{scope}` |
+| Refresh | `refresh` | `refresh` + `auth_scope:{scope}` + `refresh_family:{f}` (+ `dpop_jkt:{huella}`) (+ `idle_seconds:{n}`) | `ttl.refresh_seconds` (7 días), o el del scope (§ 3.23); en equipo público, `ttl.public_device_idle_seconds` (15 min) **sin uso** | **Sólo** el body de `POST /auth/refresh` |
 
 - `mk.auth` rechaza un token con la ability `refresh` **o** el nombre `refresh` → `401 ERR_UNAUTHENTICATED`. El chequeo vive en `AuthScopeResolver`, así que aplica a todos los scopes.
 - `TokenIssuer::rotateRefreshToken()` exige la ability `refresh` → un access token da `401 ERR_UNAUTHENTICATED` y no emite nada.
@@ -3765,6 +3765,43 @@ no pagaba el bcrypt y el reloj decía qué correos tienen cuenta. Ahora el
 por login social) compara contra un hash descartable hecho con el driver y el
 costo configurados (`dummyPasswordHash()`, uno por proceso y driver). El primer
 login sin usuario de cada proceso paga además el `make`.
+
+#### 3.23.6 «Equipo público»: el servidor corta a los 15 minutos sin uso
+
+Un front puede cerrar la sesión por inactividad en el navegador, pero si la
+pestaña se cierra sin logout el refresh sigue valiendo su TTL completo (7 días
+por defecto) en el servidor. Para una computadora compartida, el pedido que abre
+la sesión manda `public_device: true`:
+
+```json
+POST /api/{scope}/auth/login
+{ "email": "…", "password": "…", "public_device": true }
+```
+
+- El refresh vence a `auth.ttl.public_device_idle_seconds` (env
+  `MK_AUTH_TTL_PUBLIC_DEVICE_IDLE_SECONDS`, default **900**) **sin uso**, nunca
+  después del TTL del scope. El access tampoco dura más que eso, y `expires_in`
+  lo informa.
+- **Cada uso lo extiende** a `ahora + inactividad`: cada pedido que pasa
+  `mk.auth` con el access de esa sesión (después de todas las puertas: un pedido
+  rechazado no cuenta) y cada `POST /auth/refresh`. Sin rotación se extiende el
+  mismo refresh; con rotación el nuevo hereda la marca y la inactividad. Un
+  refresh ya vencido no revive.
+- La marca viaja en los tokens (`idle_seconds:{n}`, `TokenIssuer::idleSecondsOf()`),
+  así que no hace falta migración. Una sesión sin la marca no escribe nada de más.
+- Vale en el login, el `two-factor/challenge` (el cliente vuelve a mandar
+  `public_device` en el segundo paso), el `two-factor/setup/confirm` y el login
+  social. Cualquier scope la acepta: sólo acorta la sesión. Un valor que no es
+  booleano da 422 antes de tocar nada: en el login, antes de comprobar la
+  clave; en el 2FA, antes de gastar el código; en el enrolamiento, antes de
+  confirmarlo; en el social, antes de vincular. Si la inactividad supera el TTL
+  del refresh del scope, se recorta a ese TTL al abrir la sesión.
+- Por qué contar los pedidos y no sólo el refresh: un front que refresca recién
+  ante un 401 lo hace cada 15 minutos, y con un refresh que sólo se extendiera al
+  refrescar echaría al usuario activo justo ahí.
+
+Tests: `tests/Feature/Auth/RefreshSessionTest.php` (sección f) y el desafío en
+`TwoFactorLoginChainTest.php`.
 
 ### 3.24 Tokens atados a la clave del cliente (DPoP, RFC 9449 adaptado)
 

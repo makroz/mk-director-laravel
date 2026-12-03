@@ -375,6 +375,9 @@ abstract class BaseAuthController extends BaseController
                 ? ['required', 'email', 'max:255']
                 : ['required', 'string', 'max:255'],
             'password' => ['required', 'string'],
+            // «Equipo público» (§ 3.23): el refresh vence a los 15 min sin uso.
+            // Se valida acá, ANTES de la clave: un 422 después diría que acertó.
+            TokenIssuer::PUBLIC_DEVICE_FIELD => ['sometimes', 'boolean'],
         ];
 
         $credentials = $request->validate(array_merge($baseRules, $this->customizeLoginValidationRules()));
@@ -510,7 +513,7 @@ abstract class BaseAuthController extends BaseController
             return $this->dpopErrorResponse($e);
         }
 
-        $expiresIn = (int) config('mk_director.auth.ttl.access_seconds', 15 * 60);
+        $expiresIn = $this->tokenIssuer()->accessTtlFor(TokenIssuer::idleSecondsOf($accessToken->accessToken->abilities ?? []));
 
         $tokens = [
             'access_token' => $accessToken->plainTextToken,
@@ -614,7 +617,7 @@ abstract class BaseAuthController extends BaseController
             'access_token' => $result['access_token'],
             'refresh_token' => $result['refresh_token'],
             'token_type' => 'Bearer',
-            'expires_in' => (int) config('mk_director.auth.ttl.access_seconds', 15 * 60),
+            'expires_in' => $result['expires_in'],
         ], 'Refresh exitoso');
     }
 
@@ -1371,6 +1374,8 @@ abstract class BaseAuthController extends BaseController
             // El `redirectURI` con el que el front abrió Apple: el código queda
             // atado a él y Apple lo pide de nuevo en el canje. Una app nativa no tiene.
             'redirect_uri' => ['nullable', 'string', 'url', 'max:2048'],
+            // «Equipo público» (§ 3.23.6). Se valida acá, antes de vincular nada.
+            TokenIssuer::PUBLIC_DEVICE_FIELD => ['sometimes', 'boolean'],
         ]);
 
         try {
@@ -2196,6 +2201,8 @@ abstract class BaseAuthController extends BaseController
             'challenge' => ['required', 'string'],
             'code' => ['required_without:recovery_code', 'nullable', 'string'],
             'recovery_code' => ['required_without:code', 'nullable', 'string'],
+            // «Equipo público» (§ 3.23.6): antes de gastar el código.
+            TokenIssuer::PUBLIC_DEVICE_FIELD => ['sometimes', 'boolean'],
         ]);
 
         [$user, $secret] = $this->resolveTwoFactorCredential(
@@ -2278,6 +2285,8 @@ abstract class BaseAuthController extends BaseController
         $data = $request->validate([
             'setup' => ['required', 'string'],
             'code' => ['required', 'string'],
+            // «Equipo público» (§ 3.23.6): antes de confirmar el enrolamiento.
+            TokenIssuer::PUBLIC_DEVICE_FIELD => ['sometimes', 'boolean'],
         ]);
 
         [$user, $secret] = $this->resolveTwoFactorCredential(

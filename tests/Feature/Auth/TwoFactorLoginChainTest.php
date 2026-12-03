@@ -351,6 +351,55 @@ test('el desafío completado devuelve EXACTAMENTE la sesión que habría devuelt
     expect($refreshStatus)->toBe(200);
 });
 
+test('«equipo público» también por el desafío: el refresh vence a los 15 minutos sin uso', function () {
+    tfEnroll();
+    [, $login] = tfLogin($this);
+
+    [$status, $body] = tfPost($this, '/api/admin/auth/two-factor/challenge', [
+        'challenge' => $login['data']['challenge'],
+        'code' => tfCode(),
+        'public_device' => true,
+    ]);
+
+    expect($status)->toBe(200, json_encode($body));
+    $refresh = PersonalAccessToken::findToken($body['data']['refresh_token']);
+    expect($refresh->expires_at->getTimestamp())->toBe(now()->addMinutes(15)->getTimestamp());
+});
+
+test('🔴 una marca de equipo público mal formada se rechaza ANTES de gastar el código de recuperación', function () {
+    $recovery = tfEnroll();
+    [, $login] = tfLogin($this);
+
+    [$status] = tfPost($this, '/api/admin/auth/two-factor/challenge', [
+        'challenge' => $login['data']['challenge'],
+        'recovery_code' => $recovery,
+        'public_device' => 'quizas',
+    ]);
+    expect($status)->toBe(422);
+    expect(tfUser()->two_factor_recovery_codes)->toHaveCount(8);
+
+    // El desafío y el código siguen sirviendo.
+    [$status, $body] = tfPost($this, '/api/admin/auth/two-factor/challenge', [
+        'challenge' => $login['data']['challenge'],
+        'recovery_code' => $recovery,
+    ]);
+    expect($status)->toBe(200, json_encode($body));
+});
+
+test('🔴 una marca de equipo público mal formada se rechaza ANTES de confirmar el enrolamiento', function () {
+    TwoFactorAuthController::$policy = TwoFactorPolicy::Required;
+    [, $body] = tfLogin($this);
+
+    [$status] = tfPost($this, '/api/admin/auth/two-factor/setup/confirm', [
+        'setup' => $body['data']['setup'],
+        'code' => tfCode($body['data']['secret']),
+        'public_device' => 'quizas',
+    ]);
+
+    expect($status)->toBe(422);
+    expect(tfUser()->two_factor_confirmed_at)->toBeNull();
+});
+
 // ─── 2. Tope de intentos y replay ───────────────────────────────────────────
 
 test('🔴 un código equivocado NO quema el desafío, pero se cuenta: al tope, 423', function () {
