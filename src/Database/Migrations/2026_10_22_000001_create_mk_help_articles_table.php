@@ -35,7 +35,7 @@ return new class extends Migration
             // La ruta del archivo sin `.md` (`admin/kyc/aprobar`); un `index.md`
             // toma el slug de su carpeta.
             $blueprint->string('slug')->unique();
-            // admin | member | business: la carpeta de arriba.
+            // la carpeta de arriba, una de `mk_director.help.audiences`.
             $blueprint->string('audience');
             $blueprint->string('ability')->nullable();
             $blueprint->string('title');

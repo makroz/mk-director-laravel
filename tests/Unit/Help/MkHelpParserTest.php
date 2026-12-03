@@ -154,3 +154,15 @@ test('rejects a `sources` repo alias that is not configured', function () {
 
     (new MkHelpParser(repos: ['api']))->parse($root, $file);
 })->throws(MkHelpContentException::class, 'usa el repo `mobile`, que no está en `mk_director.help.repos`');
+
+test('accepts the audiences it is given instead of the default three', function () {
+    [$root, $file] = helpTempFile('courier/entregar.md', "---\ntitle: Entregar\naudience: courier\n---\nx\n");
+
+    expect((new MkHelpParser(audiences: ['admin', 'courier']))->parse($root, $file)->audience)->toBe('courier');
+});
+
+test('rejects a default audience the app did not list', function () {
+    [$root, $file] = helpTempFile('member/x.md', "---\ntitle: X\naudience: member\n---\nx\n");
+
+    (new MkHelpParser(audiences: ['admin', 'courier']))->parse($root, $file);
+})->throws(MkHelpContentException::class, '`audience` tiene que ser una de admin, courier');
