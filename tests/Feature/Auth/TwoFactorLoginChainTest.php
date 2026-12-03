@@ -351,6 +351,21 @@ test('el desafío completado devuelve EXACTAMENTE la sesión que habría devuelt
     expect($refreshStatus)->toBe(200);
 });
 
+test('«equipo público» también por el desafío: el refresh vence a los 15 minutos sin uso', function () {
+    tfEnroll();
+    [, $login] = tfLogin($this);
+
+    [$status, $body] = tfPost($this, '/api/admin/auth/two-factor/challenge', [
+        'challenge' => $login['data']['challenge'],
+        'code' => tfCode(),
+        'public_device' => true,
+    ]);
+
+    expect($status)->toBe(200, json_encode($body));
+    $refresh = PersonalAccessToken::findToken($body['data']['refresh_token']);
+    expect($refresh->expires_at->getTimestamp())->toBe(now()->addMinutes(15)->getTimestamp());
+});
+
 // ─── 2. Tope de intentos y replay ───────────────────────────────────────────
 
 test('🔴 un código equivocado NO quema el desafío, pero se cuenta: al tope, 423', function () {

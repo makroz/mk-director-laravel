@@ -371,3 +371,129 @@ test('🔴 e) el hasher corre también cuando el correo no existe', function (st
     'correo inexistente' => ['nobody@refresh.local'],
     'CONTROL: correo existente, clave mala' => ['admin@refresh.local'],
 ]);
+
+// ─── f) «Equipo público»: el servidor corta a los 15 minutos sin uso ────────
+//
+// Mozzo, 2026-11-22: el navegador ya cerraba la sesión de un equipo público,
+// pero el refresh valía 7 días; una pestaña cerrada sin logout dejaba la sesión
+// viva en el servidor. Con `public_device: true` el refresh vence a los 15
+// minutos sin uso, y cada uso (un pedido con el access, o el refresh) lo extiende.
+
+/** @return array<string, mixed> */
+function publicLogin(object $test, mixed $flag = true): array
+{
+    $response = $test->httpPost('/api/admin/auth/login', [
+        'email' => 'admin@refresh.local',
+        'password' => 'secret-123',
+        'public_device' => $flag,
+    ]);
+    expect($response->getStatusCode())->toBe(200, (string) $response->getContent());
+
+    return json_decode((string) $response->getContent(), true)['data'];
+}
+
+function expiresOf(string $plain): int
+{
+    return PersonalAccessToken::findToken($plain)->expires_at->getTimestamp();
+}
+
+test('🔴 f) el login de equipo público emite un refresh de 15 minutos, y el access no dura más', function () {
+    $tokens = publicLogin($this);
+
+    expect(expiresOf($tokens['refresh_token']))->toBe(now()->addMinutes(15)->getTimestamp());
+    expect(expiresOf($tokens['access_token']))->toBeLessThanOrEqual(now()->addMinutes(15)->getTimestamp());
+    expect($tokens['expires_in'])->toBeLessThanOrEqual(900);
+});
+
+test('f) CONTROL: sin la marca (o con false) el refresh sigue siendo el de siempre', function (mixed $flag) {
+    $tokens = $flag === 'omitted' ? sessionLogin($this) : publicLogin($this, $flag);
+
+    expect(expiresOf($tokens['refresh_token']))->toBe(now()->addDays(7)->getTimestamp());
+})->with([
+    'sin el campo' => ['omitted'],
+    'false' => [false],
+    'cero' => [0],
+]);
+
+test('🔴 f) cada pedido con el access extiende el refresh: quien sigue trabajando no queda afuera', function () {
+    $tokens = publicLogin($this);
+
+    Carbon::setTestNow(now()->addMinutes(10));
+    expect(sessionMe($this, $tokens['access_token']))->toBe(200);
+    expect(expiresOf($tokens['refresh_token']))->toBe(now()->addMinutes(15)->getTimestamp());
+
+    // Minuto 20: el access ya venció, el refresh (extendido al 25) todavía sirve.
+    Carbon::setTestNow(now()->addMinutes(10));
+    expect(sessionMe($this, $tokens['access_token']))->toBe(401);
+    [$status, $body] = sessionRefresh($this, $tokens['refresh_token']);
+    expect($status)->toBe(200, json_encode($body));
+
+    // Sin rotación el refresh es el mismo, y el refresh también es uso.
+    expect($body['data']['refresh_token'])->toBe($tokens['refresh_token']);
+    expect(expiresOf($tokens['refresh_token']))->toBe(now()->addMinutes(15)->getTimestamp());
+    expect($body['data']['expires_in'])->toBeLessThanOrEqual(900);
+
+    // El access nuevo también lleva la marca: su uso sigue extendiendo.
+    Carbon::setTestNow(now()->addMinutes(14));
+    expect(sessionMe($this, $body['data']['access_token']))->toBe(200);
+    expect(expiresOf($tokens['refresh_token']))->toBe(now()->addMinutes(15)->getTimestamp());
+});
+
+test('🔴 f) 15 minutos sin uso: el refresh ya no sirve', function () {
+    $tokens = publicLogin($this);
+
+    Carbon::setTestNow(now()->addMinutes(15)->addSecond());
+    [$status] = sessionRefresh($this, $tokens['refresh_token']);
+
+    expect($status)->toBe(401);
+});
+
+test('f) con rotación, el refresh nuevo hereda los 15 minutos y la marca', function () {
+    RefreshSessionAuthController::$rotate = true;
+    $tokens = publicLogin($this);
+
+    Carbon::setTestNow(now()->addMinutes(12));
+    [$status, $body] = sessionRefresh($this, $tokens['refresh_token']);
+    expect($status)->toBe(200);
+    $refresh = $body['data']['refresh_token'];
+    expect($refresh)->not->toBe($tokens['refresh_token']);
+    expect(expiresOf($refresh))->toBe(now()->addMinutes(15)->getTimestamp());
+
+    Carbon::setTestNow(now()->addMinutes(10));
+    expect(sessionMe($this, $body['data']['access_token']))->toBe(200);
+    expect(expiresOf($refresh))->toBe(now()->addMinutes(15)->getTimestamp());
+});
+
+test('f) los 15 minutos salen de la config', function () {
+    config(['mk_director.auth.ttl.public_device_idle_seconds' => 600]);
+    $tokens = publicLogin($this);
+
+    expect(expiresOf($tokens['refresh_token']))->toBe(now()->addMinutes(10)->getTimestamp());
+});
+
+test('f) un refresh del scope más corto que la inactividad no se alarga', function () {
+    RefreshSessionAuthController::$ttl = 300;
+    $tokens = publicLogin($this);
+
+    expect(expiresOf($tokens['refresh_token']))->toBe(now()->addMinutes(5)->getTimestamp());
+});
+
+test('f) una marca que no es booleana: 422 y no hay sesión', function () {
+    $response = $this->httpPost('/api/admin/auth/login', [
+        'email' => 'admin@refresh.local',
+        'password' => 'secret-123',
+        'public_device' => 'quizas',
+    ]);
+
+    expect($response->getStatusCode())->toBe(422);
+    expect(PersonalAccessToken::query()->count())->toBe(0);
+});
+
+test('f) el pedido de una sesión normal no toca su refresh', function () {
+    $tokens = sessionLogin($this);
+
+    Carbon::setTestNow(now()->addMinutes(10));
+    expect(sessionMe($this, $tokens['access_token']))->toBe(200);
+
+    expect(expiresOf($tokens['refresh_token']))->toBe(now()->subMinutes(10)->addDays(7)->getTimestamp());
+});

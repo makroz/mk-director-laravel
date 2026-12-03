@@ -375,6 +375,9 @@ abstract class BaseAuthController extends BaseController
                 ? ['required', 'email', 'max:255']
                 : ['required', 'string', 'max:255'],
             'password' => ['required', 'string'],
+            // «Equipo público» (§ 3.23): el refresh vence a los 15 min sin uso.
+            // Se valida acá, ANTES de la clave: un 422 después diría que acertó.
+            TokenIssuer::PUBLIC_DEVICE_FIELD => ['sometimes', 'boolean'],
         ];
 
         $credentials = $request->validate(array_merge($baseRules, $this->customizeLoginValidationRules()));
@@ -502,6 +505,10 @@ abstract class BaseAuthController extends BaseController
             $user->loadMissing(['roles', 'directAbilities']);
         }
 
+        // «Equipo público» (§ 3.23) también en el 2FA y el social: cualquier
+        // pedido que abre la sesión puede pedirla. El login ya lo validó.
+        $request->validate([TokenIssuer::PUBLIC_DEVICE_FIELD => ['sometimes', 'boolean']]);
+
         // DPoP (§ 3.24): el par sale atado a la clave de la prueba de ESTE
         // pedido. Si el scope la exige y falta o no vale, 401 y no hay sesión.
         try {
@@ -510,7 +517,7 @@ abstract class BaseAuthController extends BaseController
             return $this->dpopErrorResponse($e);
         }
 
-        $expiresIn = (int) config('mk_director.auth.ttl.access_seconds', 15 * 60);
+        $expiresIn = $this->tokenIssuer()->accessTtlFor(TokenIssuer::idleSecondsOf($accessToken->accessToken->abilities ?? []));
 
         $tokens = [
             'access_token' => $accessToken->plainTextToken,
@@ -614,7 +621,7 @@ abstract class BaseAuthController extends BaseController
             'access_token' => $result['access_token'],
             'refresh_token' => $result['refresh_token'],
             'token_type' => 'Bearer',
-            'expires_in' => (int) config('mk_director.auth.ttl.access_seconds', 15 * 60),
+            'expires_in' => $result['expires_in'],
         ], 'Refresh exitoso');
     }
 

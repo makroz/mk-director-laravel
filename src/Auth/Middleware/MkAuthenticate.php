@@ -192,6 +192,13 @@ class MkAuthenticate
             $user->loadMissing(['roles.abilities', 'directAbilities']);
         }
 
+        // «Equipo público» (§ 3.23): cada pedido extiende el refresh de la
+        // sesión. Después de todas las puertas: un pedido rechazado no es uso.
+        $token = method_exists($user, 'currentAccessToken') ? $user->currentAccessToken() : null;
+        if ($token instanceof PersonalAccessToken) {
+            TokenIssuer::touchIdleSession($token);
+        }
+
         return $next($request);
     }
 
