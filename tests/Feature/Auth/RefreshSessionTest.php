@@ -497,3 +497,13 @@ test('f) el pedido de una sesión normal no toca su refresh', function () {
 
     expect(expiresOf($tokens['refresh_token']))->toBe(now()->subMinutes(10)->addDays(7)->getTimestamp());
 });
+
+test('🔴 f) cada pedido extiende, pero nunca más allá del refresh del scope', function () {
+    RefreshSessionAuthController::$ttl = 300;
+    $tokens = publicLogin($this);
+
+    Carbon::setTestNow(now()->addMinute());
+    expect(sessionMe($this, $tokens['access_token']))->toBe(200);
+
+    expect(expiresOf($tokens['refresh_token']))->toBe(now()->addMinutes(5)->getTimestamp());
+});

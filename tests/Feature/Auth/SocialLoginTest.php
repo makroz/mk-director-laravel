@@ -1445,3 +1445,25 @@ test('el vínculo del mismo usuario en OTRO scope no se toca', function () {
         ->and(DB::table('mk_social_identities')->where('auth_scope', 'admin')->count())->toBe(1)
         ->and(DB::table('mk_social_identities')->where('auth_scope', 'customer')->count())->toBe(0);
 });
+
+test('🔴 una marca de equipo público mal formada se rechaza ANTES de vincular nada', function () {
+    fakeJwks();
+    $before = DB::table('mk_social_identities')->count();
+
+    [$status] = socialPost($this, 'google', ['id_token' => googleToken(), 'public_device' => 'quizas']);
+
+    expect($status)->toBe(422);
+    expect(DB::table('mk_social_identities')->count())->toBe($before);
+    expectNoSession();
+});
+
+test('equipo público por el login social: el refresh vence a los 15 minutos sin uso', function () {
+    fakeJwks();
+    linkDiner($this->diner, 'google', 'google-sub-1');
+
+    [$status, $body] = socialPost($this, 'google', ['id_token' => googleToken(), 'public_device' => true]);
+
+    expect($status)->toBe(200, json_encode($body));
+    expect(PersonalAccessToken::findToken($body['data']['refresh_token'])->expires_at->getTimestamp())
+        ->toBe(now()->addMinutes(15)->getTimestamp());
+});

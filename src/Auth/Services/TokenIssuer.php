@@ -136,8 +136,9 @@ class TokenIssuer
     /**
      * La inactividad que pide el pedido que abre la sesión: los segundos de
      * `mk_director.auth.ttl.public_device_idle_seconds` (900) si trae
-     * `public_device` verdadero, o null. La validación del campo la hace el
-     * controller ANTES de comprobar la clave.
+     * `public_device` verdadero, o null. La validación del campo la hace cada
+     * entrada del controller ANTES de tocar nada (la clave, el código del 2FA,
+     * el enrolamiento, el vínculo social).
      */
     public function publicDeviceIdleSeconds(?Request $request): ?int
     {
@@ -188,6 +189,11 @@ class TokenIssuer
     {
         $jkt = $this->dpopBinding($user, $request);
         $idle = $this->publicDeviceIdleSeconds($request);
+        // Recortada UNA vez acá: la marca la llevan los tokens y la usan la
+        // rotación y `touchIdleSession()` (estática, no ve el TTL del scope).
+        if ($idle !== null) {
+            $idle = min($idle, $this->refreshTtl());
+        }
         $family = Str::random(32);
         $refresh = $this->issueRefreshToken($user, $family, $jkt, $idle);
 

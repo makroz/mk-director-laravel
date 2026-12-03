@@ -505,10 +505,6 @@ abstract class BaseAuthController extends BaseController
             $user->loadMissing(['roles', 'directAbilities']);
         }
 
-        // «Equipo público» (§ 3.23) también en el 2FA y el social: cualquier
-        // pedido que abre la sesión puede pedirla. El login ya lo validó.
-        $request->validate([TokenIssuer::PUBLIC_DEVICE_FIELD => ['sometimes', 'boolean']]);
-
         // DPoP (§ 3.24): el par sale atado a la clave de la prueba de ESTE
         // pedido. Si el scope la exige y falta o no vale, 401 y no hay sesión.
         try {
@@ -1378,6 +1374,8 @@ abstract class BaseAuthController extends BaseController
             // El `redirectURI` con el que el front abrió Apple: el código queda
             // atado a él y Apple lo pide de nuevo en el canje. Una app nativa no tiene.
             'redirect_uri' => ['nullable', 'string', 'url', 'max:2048'],
+            // «Equipo público» (§ 3.23.6). Se valida acá, antes de vincular nada.
+            TokenIssuer::PUBLIC_DEVICE_FIELD => ['sometimes', 'boolean'],
         ]);
 
         try {
@@ -2203,6 +2201,8 @@ abstract class BaseAuthController extends BaseController
             'challenge' => ['required', 'string'],
             'code' => ['required_without:recovery_code', 'nullable', 'string'],
             'recovery_code' => ['required_without:code', 'nullable', 'string'],
+            // «Equipo público» (§ 3.23.6): antes de gastar el código.
+            TokenIssuer::PUBLIC_DEVICE_FIELD => ['sometimes', 'boolean'],
         ]);
 
         [$user, $secret] = $this->resolveTwoFactorCredential(
@@ -2285,6 +2285,8 @@ abstract class BaseAuthController extends BaseController
         $data = $request->validate([
             'setup' => ['required', 'string'],
             'code' => ['required', 'string'],
+            // «Equipo público» (§ 3.23.6): antes de confirmar el enrolamiento.
+            TokenIssuer::PUBLIC_DEVICE_FIELD => ['sometimes', 'boolean'],
         ]);
 
         [$user, $secret] = $this->resolveTwoFactorCredential(

@@ -3792,7 +3792,10 @@ POST /api/{scope}/auth/login
 - Vale en el login, el `two-factor/challenge` (el cliente vuelve a mandar
   `public_device` en el segundo paso), el `two-factor/setup/confirm` y el login
   social. Cualquier scope la acepta: sólo acorta la sesión. Un valor que no es
-  booleano da 422 (en el login, antes de comprobar la clave).
+  booleano da 422 antes de tocar nada: en el login, antes de comprobar la
+  clave; en el 2FA, antes de gastar el código; en el enrolamiento, antes de
+  confirmarlo; en el social, antes de vincular. Si la inactividad supera el TTL
+  del refresh del scope, se recorta a ese TTL al abrir la sesión.
 - Por qué contar los pedidos y no sólo el refresh: un front que refresca recién
   ante un 401 lo hace cada 15 minutos, y con un refresh que sólo se extendiera al
   refrescar echaría al usuario activo justo ahí.

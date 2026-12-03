@@ -19,7 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   opcional). Con `true`, el refresh vence a `mk_director.auth.ttl.public_device_idle_seconds` (env `MK_AUTH_TTL_PUBLIC_DEVICE_IDLE_SECONDS`,
   default 900) sin uso, nunca después del TTL del scope, y el access no dura más que eso. Cada pedido que pasa `mk.auth` con el access de la
   sesión, y cada refresh, lo extiende a `ahora + inactividad`; con rotación, el refresh nuevo hereda la marca. La marca viaja en los tokens
-  (ability `idle_seconds:{n}`): sin migración. Un valor no booleano responde 422, en el login antes de comprobar la clave.
+  (ability `idle_seconds:{n}`, ya recortada al TTL del refresh del scope): sin migración. Un valor no booleano responde 422 antes de
+  tocar nada (la clave, el código del 2FA, el enrolamiento, el vínculo social).
 - `TokenIssuer::IDLE_PREFIX`, `idleSecondsOf()`, `touchIdleSession()`, `publicDeviceIdleSeconds()` y `accessTtlFor()`.
   `issueRefreshToken()` recibe un cuarto argumento opcional `$idleSeconds`.
 
