@@ -278,7 +278,8 @@ return [
     | Ayuda y manuales (MkHelp)
     |--------------------------------------------------------------------------
     | Los manuales son archivos Markdown con front matter en `content_path`
-    | (`admin/`, `member/`, `business/`: la carpeta de arriba ES la audiencia).
+    | (por defecto `admin/`, `member/`, `business/`: la carpeta de arriba ES la
+    | audiencia; `audiences` las cambia).
     | `mk:help:sync` los indexa en `articles_table`; corrélo en cada deploy.
     |
     | 🔴 Los permisos NUNCA esconden un artículo: el `ability` del front matter
@@ -329,6 +330,9 @@ return [
     */
     'help' => [
         'content_path' => resource_path('help'),
+        // The top folders of `content_path`, one manual each. An app with other users (couriers, the platform owner…)
+        // lists its own; each route scope then says which of them it reads (`routes.scopes.*.audiences`).
+        'audiences' => ['admin', 'member', 'business'],
         'articles_table' => env('MK_HELP_ARTICLES_TABLE', 'mk_help_articles'),
         'share_links_table' => env('MK_HELP_SHARE_LINKS_TABLE', 'mk_help_share_links'),
         'image_prefix' => 'help',                 // carpeta en el rol público del storage

@@ -12,7 +12,7 @@ use Symfony\Component\Yaml\Yaml;
  *
  *   ---
  *   title: Aprobar una verificación
- *   audience: admin          # admin | member | business; IGUAL a la carpeta de arriba
+ *   audience: admin          # una de `mk_director.help.audiences`; IGUAL a la carpeta de arriba
  *   order: 20                # entre sus hermanos; default 0
  *   ability: admin.kyc.approve   # opcional e INFORMATIVO: nunca esconde el artículo
  *   screens: [admin.kyc.index]
@@ -37,6 +37,7 @@ use Symfony\Component\Yaml\Yaml;
  */
 final class MkHelpParser
 {
+    /** The audiences when the app does not set `mk_director.help.audiences`. */
     public const AUDIENCES = ['admin', 'member', 'business'];
 
     public const IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp'];
@@ -56,8 +57,21 @@ final class MkHelpParser
     /**
      * @param  list<string>|null  $repos  los alias que acepta `sources`; null =
      *                                    las claves de `mk_director.help.repos`
+     * @param  list<string>|null  $audiences  las carpetas de arriba que acepta; null =
+     *                                        `mk_director.help.audiences`, o {@see AUDIENCES} sin esa clave
      */
-    public function __construct(private readonly ?array $repos = null) {}
+    public function __construct(private readonly ?array $repos = null, private readonly ?array $audiences = null) {}
+
+    /** @return list<string> */
+    private function audiences(): array
+    {
+        if ($this->audiences !== null) {
+            return $this->audiences;
+        }
+
+        // Without a booted app (a bare unit test) there is no config to read.
+        return array_values((array) (app()->bound('config') ? config('mk_director.help.audiences', self::AUDIENCES) : self::AUDIENCES));
+    }
 
     /**
      * Los enlaces del cuerpo a otro artículo: cada href sin esquema, tal como
@@ -95,7 +109,7 @@ final class MkHelpParser
         $rel = $relative.'.md';
 
         if ($slug === '.' || ! str_contains($relative, '/')) {
-            throw new MkHelpContentException("{$rel}: tiene que estar dentro de una carpeta de audiencia (".implode(', ', self::AUDIENCES).')');
+            throw new MkHelpContentException("{$rel}: tiene que estar dentro de una carpeta de audiencia (".implode(', ', $this->audiences()).')');
         }
 
         $raw = file_get_contents($file);
@@ -109,8 +123,8 @@ final class MkHelpParser
         $folder = explode('/', $slug)[0];
         $audience = $front['audience'] ?? null;
 
-        if (! in_array($audience, self::AUDIENCES, true)) {
-            throw new MkHelpContentException("{$rel}: `audience` tiene que ser una de ".implode(', ', self::AUDIENCES));
+        if (! in_array($audience, $this->audiences(), true)) {
+            throw new MkHelpContentException("{$rel}: `audience` tiene que ser una de ".implode(', ', $this->audiences()));
         }
 
         if ($audience !== $folder) {

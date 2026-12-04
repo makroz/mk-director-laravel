@@ -12,6 +12,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > `canMk()`**, y no avisa. El cableado correcto (`path repository` con symlink)
 > está en `docs/guides/ARRANQUE.md` del monorepo.
 
+## [UNRELEASED] — Audiencias del manual definidas por la app
+
+- **`mk_director.help.audiences`** (default `['admin', 'member', 'business']`): las carpetas de arriba de los manuales.
+  Una app con otros usuarios (repartidores, el dueño de la plataforma) lista las suyas y cada scope de
+  `routes.scopes.*.audiences` elige cuáles lee. `MkHelpParser` acepta también la lista por constructor
+  (`audiences:`). Sin la clave nada cambia.
+
 ## [UNRELEASED] — «Equipo público»: el refresh vence a los 15 minutos sin uso
 
 **Added**
