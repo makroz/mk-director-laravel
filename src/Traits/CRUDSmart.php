@@ -760,7 +760,7 @@ trait CRUDSmart
         // página. El export recibe `$paginator->items()`, y con el paginado
         // normal el archivo salía con 15 filas —o 100, el tope de `per_page`—
         // marcado `completed` y sin aviso. Sin caché: la clave es por página.
-        $esElJobDeExport = ! empty($request->input(AsyncExportManager::MARCA_DE_REENTRADA));
+        $esElJobDeExport = AsyncExportManager::esReentrada($request);
 
         $resolver = function () use ($query, $perPage, $listFeatures, $esElJobDeExport) {
             if ($esElJobDeExport) {
