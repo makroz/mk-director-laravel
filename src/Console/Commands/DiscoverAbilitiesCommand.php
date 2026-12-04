@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Mk\Director\Console\Commands;
 
 use Illuminate\Console\Command;
+use Illuminate\Container\Container;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\ServiceProvider;
@@ -1124,6 +1125,13 @@ class DiscoverAbilitiesCommand extends Command
                 continue;
             }
 
+            // A CRUD that only ANOTHER scope routes (a `--kind=consumer` scope's controller, mounted in the manager's
+            // `managed.php` behind `mk.auth:{manager}`) is gated by the manager's abilities, which its
+            // `{Scope}ManagedBy{Manager}Seeder` grants. Its own `{scope}.{resource}.*` would be abilities no route asks for.
+            if ($this->mountedOnlyByOtherScopes($class, $scope)) {
+                continue;
+            }
+
             $modelClass = $defaults['model'];
             if (! is_string($modelClass) || ! class_exists($modelClass)) {
                 continue;
@@ -1163,6 +1171,41 @@ class DiscoverAbilitiesCommand extends Command
         }
 
         return $abilities;
+    }
+
+    /**
+     * True when the app routes `$controller` and EVERY route that mounts it is behind an `mk.auth:` that names other
+     * scopes, never `$scope`. A controller with no route (or no router: console without a booted app), with one route
+     * of its own scope, or with a route outside `mk.auth`, keeps its abilities as before.
+     */
+    protected function mountedOnlyByOtherScopes(string $controller, string $scope): bool
+    {
+        $container = Container::getInstance();
+        if (! $container->bound('router')) {
+            return false;
+        }
+
+        $controller = ltrim($controller, '\\');
+        $mounted = false;
+        foreach ($container->make('router')->getRoutes()->getRoutes() as $route) {
+            $action = $route->getAction('controller');
+            if (! is_string($action) || ltrim(Str::before($action, '@'), '\\') !== $controller) {
+                continue;
+            }
+            // `MkAuthenticate::handle()` takes ONE scope: in `mk.auth:a,b` only `a` authenticates.
+            $guards = [];
+            foreach ($route->middleware() as $middleware) {
+                if (is_string($middleware) && str_starts_with($middleware, 'mk.auth:')) {
+                    $guards[] = trim(Str::before(substr($middleware, strlen('mk.auth:')), ','));
+                }
+            }
+            if ($guards === [] || in_array($scope, $guards, true)) {
+                return false;
+            }
+            $mounted = true;
+        }
+
+        return $mounted;
     }
 
     /**

@@ -12,6 +12,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > `canMk()`**, y no avisa. El cableado correcto (`path repository` con symlink)
 > está en `docs/guides/ARRANQUE.md` del monorepo.
 
+## [UNRELEASED] — El discovery no crea permisos para un CRUD que sólo monta otro scope
+
+**Fixed**
+- `mk:discover-abilities` creaba `{scope del módulo}.{recurso}.*` para todo `SmartController` con `$mkConfig['model']`, aunque
+  ninguna ruta de ese scope lo montara. El caso típico es un scope `--kind=consumer`: su controlador sólo vive en el
+  `managed.php` del manager, detrás de `mk.auth:{manager}` + `mk.ability:{manager}.{recurso}.*`, y cada corrida volvía a
+  crear cinco permisos del consumidor que ninguna ruta pide. Ahora se saltean cuando la app rutea el controlador y TODAS
+  sus rutas tienen un `mk.auth:` de otros scopes. Un controlador sin rutas (o sin router), con una ruta de su propio scope
+  o con una ruta fuera de `mk.auth` los sigue generando como antes.
+- Las filas que ya quedaron se sacan con `php artisan mk:prune-abilities` (las otorgadas a un rol o usuario se saltean y se
+  avisan).
+
 ## [UNRELEASED] — Audiencias del manual definidas por la app
 
 - **`mk_director.help.audiences`** (default `['admin', 'member', 'business']`): las carpetas de arriba de los manuales.

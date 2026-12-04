@@ -704,6 +704,53 @@ test('mkConfig de un modelo AuthUser: el recurso es su $table (el `--plural=` de
     (new Filesystem)->deleteDirectory($tempDir);
 });
 
+test('mkConfig: a controller that only another scope mounts (a managed CRUD) gives its own scope no abilities', function () {
+    // `--kind=consumer --managed-by=Admin`: the consumer's `MemberController` is routed ONLY in the manager's
+    // `managed.php`, behind `mk.auth:admin` + `mk.ability:admin.members.*`. The consumer's own `member.members.*`
+    // would be abilities no route asks for, recreated on every run. A controller with no route, or with one route
+    // of its own scope, keeps them.
+    $moduleName = 'Member'.uniqid();
+    $uid = str_replace('.', '', uniqid('', true));
+    $ns = "TestNs\\{$moduleName}_{$uid}";
+    $modelFqn = "{$ns}\\Models\\Member";
+    $managedFqn = "{$ns}\\Http\\Controllers\\MemberController";
+    $ownFqn = "{$ns}\\Http\\Controllers\\OwnMemberController";
+    $scope = Str::snake($moduleName);
+
+    eval("namespace {$ns}\\Models; class Member { public function getKeyName(): string { return 'id'; } }");
+    eval("namespace {$ns}\\Http\\Controllers; class MemberController extends \\Mk\\Director\\Controllers\\SmartController { protected array \$mkConfig = ['model' => \\{$modelFqn}::class]; }");
+    eval("namespace {$ns}\\Http\\Controllers; class OwnMemberController extends \\Mk\\Director\\Controllers\\SmartController { protected array \$mkConfig = ['model' => \\{$modelFqn}::class]; }");
+
+    // This suite runs without a booted app: give the container a router of its own, and take it back at the end.
+    $container = \Illuminate\Container\Container::getInstance();
+    $router = new \Illuminate\Routing\Router(new \Illuminate\Events\Dispatcher($container), $container);
+    $container->instance('router', $router);
+    $router->middleware(['mk.auth:admin', 'mk.ability:admin.members.viewAny'])->get("api/admin/{$uid}/members", [$managedFqn, 'index']);
+    // A group, as the scaffolder's `managed.php` does it.
+    $router->middleware(['mk.auth:admin'])->group(function () use ($router, $uid, $managedFqn) {
+        $router->middleware(['mk.ability:admin.members.view'])->get("api/admin/{$uid}/members/{id}", [$managedFqn, 'show']);
+    });
+    $router->middleware(['mk.auth:admin'])->get("api/admin/{$uid}/own", [$ownFqn, 'index']);
+    $router->middleware(["mk.auth:{$scope}"])->get("api/{$uid}/own", [$ownFqn, 'index']);
+
+    $tempDir = sys_get_temp_dir()."/mk-discover-{$uid}";
+    mkdir("{$tempDir}/{$moduleName}/Http/Controllers", 0755, true);
+    $command = makeTestCommand($tempDir);
+    $command->setOutput(new OutputStyle(new \Symfony\Component\Console\Input\StringInput(''), new NullOutput()));
+    $discover = fn (array $classes) => array_column(invokeProtected($command, 'discoverAbilitiesFromMkConfig', [
+        ['path' => "{$tempDir}/{$moduleName}", 'classes' => $classes],
+        $moduleName,
+    ]), 'name');
+
+    expect($discover([$managedFqn, $modelFqn]))->toBe([])
+        // Also routed under its own scope: it keeps its five.
+        ->and($discover([$ownFqn, $modelFqn]))->toHaveCount(5)
+        ->and($discover([$ownFqn, $modelFqn]))->toContain("{$scope}.members.viewAny");
+
+    $container->forgetInstance('router');
+    (new Filesystem)->deleteDirectory($tempDir);
+});
+
 test('mkConfig del modelo Ability: sólo viewAny y view — las abilities son del sistema', function () {
     // El AbilityController generado es de sólo lectura: sembrar
     // `{scope}.abilities.create|update|delete` dejaría permisos que ninguna ruta exige.
