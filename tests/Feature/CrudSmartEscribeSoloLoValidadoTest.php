@@ -161,20 +161,21 @@ test('🔴 EL BUG: con `write_only_validated`, el campo fuera de `rules()` NO se
 
 /*
 |--------------------------------------------------------------------------
-| ⚠️ EL DEFAULT SE MIDE, Y ES LO QUE IMPIDE UN BC BREAK SILENCIOSO.
+| ⚠️ EL DEFAULT SE MIDE: VIENE PRENDIDO.
 |
-| Un consumidor que hoy dependa de escribir un campo no declarado dejaría de
-| escribirlo SIN ERROR: la fila se guarda con el valor viejo. Un test que sólo
-| compruebe el flag prendido deja pasar el día en que el default cambie sin que
-| nadie lo decida.
+| Hasta el 2026-12-04 venía apagado, para no cambiarle los datos a un consumidor
+| que dependiera de escribir un campo no declarado. El costo fue peor: cada app
+| nueva tenía que acordarse de prenderlo, y la que no se acordó dejaba escribir
+| `auth_scope` por `PUT`. Ahora quien necesite lo anterior lo apaga a propósito
+| (`MK_WRITE_ONLY_VALIDATED=false`, o por controller).
 |
-| 🔴 Y ADEMÁS ES EL CONTROL QUE HACE QUE EL DE ARRIBA SIGNIFIQUE ALGO: si no se
-| escribiera nada nunca, los dos darían `sucursal-propia`.
+| 🔴 EL CONTROL QUE HACE QUE ESTO SIGNIFIQUE ALGO ES EL DE ABAJO: si no se
+| escribiera nada nunca, apagado también daría `sucursal-propia`.
 |--------------------------------------------------------------------------
 */
 
-test('⚠️ CONTROL: el default sigue escribiendo el campo no declarado (BC)', function () {
-    expect(areaTrasElPatch($this, '/api/areas-default/1')->branch_id)->toBe('sucursal-ajena');
+test('⚠️ EL DEFAULT: sin opinar, el campo fuera de `rules()` NO se escribe', function () {
+    expect(areaTrasElPatch($this, '/api/areas-default/1')->branch_id)->toBe('sucursal-propia');
 });
 
 test('CONTROL: apagarlo explícitamente también escribe', function () {

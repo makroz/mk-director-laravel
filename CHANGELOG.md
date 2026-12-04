@@ -12,6 +12,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > `canMk()`**, y no avisa. El cableado correcto (`path repository` con symlink)
 > está en `docs/guides/ARRANQUE.md` del monorepo.
 
+## [UNRELEASED] — Dos defaults pasan a ser los seguros
+
+> **BC break**: de comportamiento y sin error. Detalle en `docs/UPGRADE_2.1.md` del monorepo.
+
+**Changed**
+- `mk_director.features.write_only_validated` viene en `true` (antes `false`). Un `SmartController` con
+  `store_request` / `update_request` escribe sólo lo que ese FormRequest declara en `rules()`; un campo que el cliente
+  manda y el request no declara se descarta sin error. Antes de actualizar, declarar en cada request lo que su
+  formulario manda. Para volver a lo anterior: `MK_WRITE_ONLY_VALIDATED=false`, o por controller en
+  `$mkConfig['features']['write_only_validated']`.
+- `mk_director.export.max_rows` viene en `20000` (antes `0`, sin tope). Un export con más filas queda `failed` con el
+  mensaje que pide acotar el filtro. Otro número, o `0` para no tener tope, en `MK_EXPORT_MAX_ROWS`.
+
 ## [UNRELEASED] — La marca de re-entrada del export ya no se lee del pedido del cliente
 
 **Security**
