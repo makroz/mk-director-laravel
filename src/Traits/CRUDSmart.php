@@ -317,7 +317,7 @@ trait CRUDSmart
             return (bool) $features['write_only_validated'];
         }
 
-        return (bool) config('mk_director.features.write_only_validated', false);
+        return (bool) config('mk_director.features.write_only_validated', true);
     }
 
     /**
@@ -767,7 +767,7 @@ trait CRUDSmart
                 // El tope se mide ANTES de traer las filas: el formato arma el
                 // archivo entero en memoria, así que pasarse se descubre tarde
                 // y caro. Un COUNT cuesta una fracción del `get()`.
-                $max = (int) config('mk_director.export.max_rows', 0);
+                $max = (int) config('mk_director.export.max_rows', 20000);
 
                 if ($max > 0 && ($total = $query->toBase()->getCountForPagination()) > $max) {
                     throw ExportTooLargeException::make($total, $max);
