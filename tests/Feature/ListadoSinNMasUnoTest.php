@@ -248,8 +248,8 @@ function exportDeGastos(?ExportConfigInterface $config = null): array
 
     $request = Request::create('/x', 'GET', [
         '_export' => 'csv',
-        AsyncExportManager::MARCA_DE_REENTRADA => 1,
     ]);
+    AsyncExportManager::marcarReentrada($request, 1);
     app()->instance('request', $request);
     $celdas = [];
 

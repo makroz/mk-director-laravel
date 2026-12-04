@@ -124,13 +124,11 @@ class GenerateListExportJob implements ShouldQueue
         $controller = app($this->controllerClass);
         $request = $this->armarElRequest($report);
 
-        $request->merge([
-            '_export' => $report->format,
-            // 🔴 El corte de re-entrada. Sin esto la llamada de abajo vuelve a
-            // caer en el manager y crea OTRO reporte que encola OTRO job.
-            // Ver {@see AsyncExportManager::MARCA_DE_REENTRADA}.
-            AsyncExportManager::MARCA_DE_REENTRADA => $report->id,
-        ]);
+        $request->merge(['_export' => $report->format]);
+        // 🔴 El corte de re-entrada. Sin esto la llamada de abajo vuelve a
+        // caer en el manager y crea OTRO reporte que encola OTRO job.
+        // Ver {@see AsyncExportManager::MARCA_DE_REENTRADA}.
+        AsyncExportManager::marcarReentrada($request, $report->id);
 
         $this->comoElDuenoDelReporte($report, $request, fn () => $controller->index($request));
     }

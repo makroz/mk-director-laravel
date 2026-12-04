@@ -47,6 +47,25 @@ final class AsyncExportManager
      */
     public const MARCA_DE_REENTRADA = '__snapshot_to_report';
 
+    /**
+     * ¿Este request es el job re-ejecutando el controller?
+     *
+     * 🔴 La marca vive en `$request->attributes`, que un cliente no puede
+     * escribir. Antes se leía con `$request->input()`: cualquiera con permiso
+     * de listar mandaba `?__snapshot_to_report=1` y `index()` le devolvía el
+     * filtro ENTERO, sin `max_per_page`.
+     */
+    public static function esReentrada(Request $request): bool
+    {
+        return ! empty($request->attributes->get(self::MARCA_DE_REENTRADA));
+    }
+
+    /** Lo que hace el job antes de re-ejecutar el controller. */
+    public static function marcarReentrada(Request $request, int|string $reportId): void
+    {
+        $request->attributes->set(self::MARCA_DE_REENTRADA, $reportId);
+    }
+
     public function __construct(
         private readonly ExportConfigRegistry $configRegistry,
         private readonly CustomReportRegistry $customRegistry,
@@ -70,7 +89,7 @@ final class AsyncExportManager
     ): JsonResponse {
         // Re-entrada desde el job: acá NO se pide un export nuevo. Ver la
         // constante de arriba.
-        if (! empty($request->input(self::MARCA_DE_REENTRADA))) {
+        if (self::esReentrada($request)) {
             return $this->entregarleLasFilasAlJob($data, $type);
         }
 

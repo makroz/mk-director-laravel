@@ -112,8 +112,8 @@ function filasQueRecibeElJob(array $params): array
 
     $request = Request::create('/x', 'GET', $params + [
         '_export' => 'csv',
-        AsyncExportManager::MARCA_DE_REENTRADA => 1,
     ]);
+    AsyncExportManager::marcarReentrada($request, 1);
     app()->instance('request', $request);
 
     app(ExWidgetController::class)->index($request);
@@ -151,4 +151,33 @@ test('el listado normal sigue paginando', function () {
     $data = app(ExWidgetController::class)->index($request)->getData(true);
 
     expect($data['data'])->toHaveCount(100);
+});
+
+test('🔴 a client that sends the re-entry mark as a parameter still gets one page', function () {
+    // The mark is how the export job asks for the whole filter. Read from the
+    // request input, any caller could send it and skip `max_per_page`.
+    $request = Request::create('/x', 'GET', [AsyncExportManager::MARCA_DE_REENTRADA => 1]);
+    app()->instance('request', $request);
+
+    $data = app(ExWidgetController::class)->index($request)->getData(true);
+
+    expect($data['data'])->toHaveCount(15);
+});
+
+test('🔴 a client that sends the mark with _export gets a new report, not the rows', function () {
+    $buzon = app(FilasDelExport::class);
+    $buzon->vaciar();
+
+    $request = Request::create('/x', 'GET', [
+        '_export' => 'csv',
+        AsyncExportManager::MARCA_DE_REENTRADA => 1,
+    ]);
+    app()->instance('request', $request);
+
+    $response = app(ExWidgetController::class)->index($request);
+
+    // 401: the manager went down the "new export" path and asked for a user.
+    // The re-entry path would have answered 200 and filled the mailbox.
+    expect($response->getStatusCode())->toBe(401)
+        ->and($buzon->hayFilas())->toBeFalse();
 });

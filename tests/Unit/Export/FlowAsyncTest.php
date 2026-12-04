@@ -162,9 +162,8 @@ test('con la marca puesta, el manager ENTREGA las filas en vez de crear otro rep
     $buzon = new FilasDelExport;
     $manager = managerDePrueba($buzon);
 
-    $request = Request::create('/x', 'GET', [
-        AsyncExportManager::MARCA_DE_REENTRADA => 42,
-    ]);
+    $request = Request::create('/x', 'GET');
+    AsyncExportManager::marcarReentrada($request, 42);
 
     $filas = [['id' => 1], ['id' => 2]];
     $respuesta = $manager->export($request, $filas, 'lo-que-sea');

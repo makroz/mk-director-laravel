@@ -12,6 +12,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > `canMk()`**, y no avisa. El cableado correcto (`path repository` con symlink)
 > está en `docs/guides/ARRANQUE.md` del monorepo.
 
+## [UNRELEASED] — La marca de re-entrada del export ya no se lee del pedido del cliente
+
+**Security**
+- `CRUDSmart::index()` y `AsyncExportManager::export()` reconocían al job de export con
+  `$request->input('__snapshot_to_report')`. Cualquier usuario con permiso de listar mandaba `?__snapshot_to_report=1` y
+  recibía el filtro entero, sin `max_per_page`. Ahora la marca vive en `$request->attributes`, que sólo escribe el job
+  (`AsyncExportManager::marcarReentrada()`), y se lee con `AsyncExportManager::esReentrada($request)`.
+- Un `index()` propio que le pasaba todas las filas al trait mirando `$request->input(MARCA_DE_REENTRADA)` tiene que
+  pasar a `AsyncExportManager::esReentrada($request)`: el input ya nunca trae la marca.
+
 ## [UNRELEASED] — El discovery no crea permisos para un CRUD que sólo monta otro scope
 
 **Fixed**
