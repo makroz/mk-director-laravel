@@ -7,7 +7,7 @@ use App\Modules\{{ModuleName}}\DTOs\{{ModuleName}}Data;
 use App\Modules\{{ModuleName}}\Models\{{ModuleName}};
 use Illuminate\Pagination\LengthAwarePaginator;
 use Mk\Director\Managers\CacheManager;
-use Mk\Director\Contracts\MkModuleServiceInterface;
+use Mk\Director\Services\MkModuleService;
 use Illuminate\Http\Request;
 use Illuminate\Database\Eloquent\Model;
 
@@ -18,7 +18,7 @@ use Illuminate\Database\Eloquent\Model;
  * REGLA: Solo esta clase puede escribir/invalidar el caché del módulo.
  * REGLA: Toda lógica de negocio vive aquí, no en el Controller ni en el Repository.
  */
-class {{ModuleName}}Service implements MkModuleServiceInterface
+class {{ModuleName}}Service extends MkModuleService
 {
     /** Tag de caché para invalidación atómica de todo el módulo */
     private const CACHE_TAG = '{{moduleNameLower}}';
@@ -30,7 +30,7 @@ class {{ModuleName}}Service implements MkModuleServiceInterface
         protected {{ModuleName}}RepositoryInterface $repository
     ) {}
 
-    // ─── MkModuleServiceInterface ─────────────────────────────────────────────
+    // ─── Config del módulo ────────────────────────────────────────────────────
 
     public function getModel(): string
     {
@@ -58,15 +58,14 @@ class {{ModuleName}}Service implements MkModuleServiceInterface
     }
 
     // ─── Lifecycle Hooks (SmartController) ───────────────────────────────────
+    // `MkModuleService` trae los 11 hooks como passthrough: sobreescribí sólo
+    // el que necesites.
 
-    public function beforeCreate(Request $request, array $input): array
-    {
-        return $input;
-    }
-
-    public function afterCreate(Request $request, Model $model, array $input): void
+    public function afterCreate(Request $request, Model $model, array $input): mixed
     {
         $this->invalidateCache();
+
+        return null;
     }
 
     // ─── MK-API Standard: Business Logic + Cache ─────────────────────────────
