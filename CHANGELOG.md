@@ -12,6 +12,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > `canMk()`**, y no avisa. El cableado correcto (`path repository` con symlink)
 > está en `docs/guides/ARRANQUE.md` del monorepo.
 
+## [UNRELEASED] — `MkModuleService`: la base de un service de módulo
+
+- **Nuevo `Mk\Director\Services\MkModuleService`** (abstracta): implementa los 11 hooks de
+  `MkModuleServiceInterface` como passthrough. Un service la extiende y sobreescribe sólo el
+  hook que necesita, en vez de escribir los 11 a mano. `implements MkModuleServiceInterface`
+  sigue valiendo: nada cambia para un service existente.
+- **Fix: el service que genera `mk:module` y `mk:service` no cargaba.** El stub declaraba 2
+  de los 11 hooks, y `afterCreate(): void` contra el `mixed` de la interfaz: error fatal al
+  cargar la clase. Ahora extiende `MkModuleService`.
+
 ## [UNRELEASED] — Dos defaults pasan a ser los seguros
 
 > **BC break**: de comportamiento y sin error. Detalle en `docs/UPGRADE_2.1.md` del monorepo.
