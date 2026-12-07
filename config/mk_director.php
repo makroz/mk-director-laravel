@@ -122,7 +122,7 @@ return [
          * VALIDA. Lo que se puede editar es `$fillable`, que vive en otro archivo y se
          * escribió pensando en el ALTA.
          *
-         * En el piloto NetPizza el campo expuesto era el eje de aislamiento
+         * En un piloto el campo expuesto era el eje de aislamiento
          * (`branch_id`): un área que cambiaba de sucursal dejaba sus mesas apuntando a
          * otro edificio, y como el scope filtra por esa columna la fila DESAPARECE de la
          * pantalla de quien la acaba de editar. El síntoma no es «se movió», es «se
@@ -131,10 +131,16 @@ return [
          * Con esto en `true`, `store()`/`update()` toman la entrada de `validated()`
          * cuando hay un FormRequest configurado.
          *
-         * ⚠️ DEFAULT `false` A PROPÓSITO, igual que `authorize_with_policy`: un consumidor
-         * que hoy dependa de escribir un campo que no declaró dejaría de escribirlo SIN
-         * ERROR —la fila se guarda con el valor viejo—, y prenderlo en un
-         * `composer update` sería cambiar datos sin que nadie lo pida.
+         * ⚠️ DEFAULT `true` DESDE EL 2026-12-04. Antes venía en `false` para no
+         * cambiarle los datos a un consumidor que dependiera de escribir un campo no
+         * declarado. El costo fue peor: cada app nueva tenía que acordarse de prenderlo,
+         * y la que no se acordaba dejaba escribir por `PUT` cualquier columna fillable.
+         *
+         * 🔴 Lo que cambia al actualizar: un campo que el front manda y el FormRequest no
+         * declara deja de escribirse SIN ERROR —la fila se guarda con el valor viejo—.
+         * Antes de actualizar hay que declarar en cada request lo que su formulario
+         * manda. Quien necesite lo anterior lo apaga a propósito:
+         * `MK_WRITE_ONLY_VALIDATED=false`.
          *
          * 🔴 Sólo aplica si hay un FormRequest resuelto: `validated()` no existe en una
          * `Request` común, así que un controller sin `store_request`/`update_request`
@@ -145,7 +151,7 @@ return [
          * `$mkConfig['features']['write_only_validated']`, que gana sobre este valor en
          * los dos sentidos.
          */
-        'write_only_validated' => env('MK_WRITE_ONLY_VALIDATED', false),
+        'write_only_validated' => env('MK_WRITE_ONLY_VALIDATED', true),
 
         /*
          * Optimistic locking: que dos personas editando el mismo registro no se
@@ -885,9 +891,11 @@ return [
         // Máximo de filas por export. Con más, el reporte queda `failed` con
         // un mensaje que pide acotar el filtro, en vez de agotar la memoria
         // del worker armando el archivo. 0 = sin tope.
+        // Viene en 20000 desde el 2026-12-04: con `0` de fábrica, cada app nueva
+        // exportaba el filtro entero hasta que alguien se acordaba de fijarlo.
         // ⚠️ Lo aplica el `index()` de CRUDSmart. Un controller con `index()`
         // propio que use `ExportaListados` arma su consulta y no lo ve.
-        'max_rows' => (int) env('MK_EXPORT_MAX_ROWS', 0),
+        'max_rows' => (int) env('MK_EXPORT_MAX_ROWS', 20000),
 
         /*
         | Directorios donde mPDF busca fuentes.

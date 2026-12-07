@@ -126,6 +126,15 @@ function correrElExport(array $params = []): MkReport
     return $report->refresh();
 }
 
+/**
+ * Viene con tope. Con `0` (sin tope) de fábrica, cada app nueva exportaba el filtro entero hasta que
+ * alguien se acordaba de fijarlo. Quien quiera otro número lo pone en `MK_EXPORT_MAX_ROWS` (`0` = sin tope).
+ */
+test('⚠️ EL DEFAULT: el tope viene en 20000 filas', function () {
+    // El arnés arma su propia config: el default se lee del archivo que publica el paquete.
+    expect((require __DIR__.'/../../config/mk_director.php')['export']['max_rows'])->toBe(20000);
+});
+
 test('🔴 pasarse del tope deja el reporte failed con el motivo, sin relanzar', function () {
     Config::set('mk_director.export.max_rows', 29);
 
