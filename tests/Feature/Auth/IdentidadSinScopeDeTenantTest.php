@@ -282,3 +282,14 @@ test('CONTROL: una credencial equivocada sigue dando 422', function () {
 test('CONTROL: un email que no existe sigue dando 422', function () {
     expect(identidadLogin($this, 'nadie@local'))->toBe(422);
 });
+
+test('CONTROL: recuperar la contraseña de un email que no existe responde igual que uno que existe, sin guardar token', function () {
+    $existente = $this->httpPost('/api/admin/auth/password/forgot', ['email' => 'admin@napoli.local']);
+    $inexistente = $this->httpPost('/api/admin/auth/password/forgot', ['email' => 'nadie@local']);
+
+    // Anti-enumeración: mismo estado y mismo cuerpo, así la respuesta no dice
+    // qué correos tienen cuenta. Sin el corte por usuario nulo esto era un 500.
+    expect($inexistente->getStatusCode())->toBe(200)
+        ->and((string) $inexistente->getContent())->toBe((string) $existente->getContent())
+        ->and(DB::table('admin_password_reset_tokens')->where('email', 'nadie@local')->count())->toBe(0);
+});
