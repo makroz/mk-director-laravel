@@ -2963,7 +2963,10 @@ abstract class BaseAuthController extends BaseController
                 $driver === 'argon' ? 'argon2i' : 'argon2id',
                 (int) (config('hashing.argon.memory') ?? 1024),
                 (int) (config('hashing.argon.time') ?? 2),
-                (int) (config('hashing.argon.threads') ?? 2),
+                // `ArgonHasher::threads()`: con sodium, PHP sólo hace un hilo.
+                defined('PASSWORD_ARGON2_PROVIDER') && PASSWORD_ARGON2_PROVIDER === 'sodium'
+                    ? 1
+                    : (int) (config('hashing.argon.threads') ?? 2),
                 $random(16),
                 $random(32),
             ),
