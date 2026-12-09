@@ -106,7 +106,6 @@ function descubrir(DiscoverAbilitiesCommand $cmd, string $scope, array $abilitie
     $r = new ReflectionClass($cmd);
     foreach (['upsertAbilities', 'sincronizarRolBase'] as $metodo) {
         $m = $r->getMethod($metodo);
-        $m->setAccessible(true);
         $m->invokeArgs($cmd, [$scope, $abilities]);
     }
 }

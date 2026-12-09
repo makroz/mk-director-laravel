@@ -33,7 +33,6 @@ function feedback4Invoke(string $method, array $args): mixed
 {
     $command = feedback4Command();
     $ref = new ReflectionMethod($command, $method);
-    $ref->setAccessible(true);
 
     return $ref->invoke($command, ...$args);
 }

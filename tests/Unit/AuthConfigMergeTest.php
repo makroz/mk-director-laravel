@@ -162,7 +162,6 @@ test('TokenIssuer returns the configured access TTL when container has config (f
     $issuer = new TokenIssuer;
     $reflection = new \ReflectionClass($issuer);
     $method = $reflection->getMethod('accessTtl');
-    $method->setAccessible(true);
 
     expect($method->invoke($issuer))->toBe(600);
 });
@@ -191,7 +190,6 @@ test('TokenIssuer returns the configured refresh TTL when container has config (
     $issuer = new TokenIssuer;
     $reflection = new \ReflectionClass($issuer);
     $method = $reflection->getMethod('refreshTtl');
-    $method->setAccessible(true);
 
     expect($method->invoke($issuer))->toBe(86400);
 });
@@ -205,7 +203,6 @@ test('TokenIssuer falls back to defaults when container has no config (readConfi
     $issuer = new TokenIssuer;
     $reflection = new \ReflectionClass($issuer);
     $method = $reflection->getMethod('accessTtl');
-    $method->setAccessible(true);
 
     expect($method->invoke($issuer))->toBe(15 * 60);
 });

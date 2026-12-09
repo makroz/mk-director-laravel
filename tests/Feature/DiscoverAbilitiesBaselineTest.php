@@ -88,7 +88,6 @@ function baselineCommand(): DiscoverAbilitiesCommand
 function correrUpsert(DiscoverAbilitiesCommand $cmd, string $scope, array $abilities): void
 {
     $m = (new ReflectionClass($cmd))->getMethod('upsertAbilities');
-    $m->setAccessible(true);
     $m->invokeArgs($cmd, [$scope, $abilities]);
 }
 
@@ -180,7 +179,6 @@ it('el reporte conserva baseline en vez de recortarlo', function () {
     // vacía siempre y el CI nunca se habría enterado.
     $cmd = baselineCommand();
     $m = (new ReflectionClass($cmd))->getMethod('discoverAbilitiesFromProvider');
-    $m->setAccessible(true);
 
     // El resolver del comando exige un nombre que termine en `ServiceProvider`,
     // así que la clase no puede ser anónima. Namespace único por corrida para

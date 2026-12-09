@@ -84,7 +84,6 @@ function descubrirDesdeProvider(string $providerFqn): array
 {
     $cmd = providerRealCommand();
     $m = (new ReflectionClass($cmd))->getMethod('discoverAbilitiesFromProvider');
-    $m->setAccessible(true);
 
     return $m->invokeArgs($cmd, ['Billing', ['path' => '/tmp', 'classes' => [$providerFqn]]]);
 }
