@@ -12,6 +12,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > `canMk()`**, y no avisa. El cableado correcto (`path repository` con symlink)
 > está en `docs/guides/ARRANQUE.md` del monorepo.
 
+## [UNRELEASED] — `mk-studio:perf`: el borrado de la base temporal no depende del autovacuum
+
+- **Fix: `mk-studio:perf` fallaba de forma intermitente en PostgreSQL con un rol que no es
+  superusuario.** La base temporal se borra con `drop database ... with (force)`, y PostgreSQL
+  rechaza ese borrado entero (SQLSTATE 42501, `permission denied to terminate process`) cuando
+  hay en la base una sesión que el rol no puede cortar. Medido en PostgreSQL 18.1: la sesión era
+  un worker de autovacuum sobre la base recién cargada, y cortarlo exige el rol
+  `pg_signal_autovacuum_worker`. Ahora, ante ese rechazo, `ScratchDatabase` corta las sesiones
+  del propio rol y borra sin `force`: el servidor termina solo a los workers de autovacuum. Vale
+  para `create()` (que borra una base vieja), `drop()` y `discard()`. Cualquier otro error del
+  borrado sigue saliendo tal cual.
+- Tests: `tests/Feature/Perf/ScratchDatabaseDropTest.php` (sin servidor: una conexión que
+  registra lo que se le pide y rechaza el borrado forzado). El helper de
+  `PerfCommandTest.php` que borra las bases de la prueba usa el mismo camino.
+
 ## [UNRELEASED] — `MkModuleService`: la base de un service de módulo
 
 - **Nuevo `Mk\Director\Services\MkModuleService`** (abstracta): implementa los 11 hooks de

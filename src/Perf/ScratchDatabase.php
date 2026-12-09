@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Mk\Director\Perf;
 
 use Illuminate\Database\Connection;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
@@ -63,7 +64,7 @@ final class ScratchDatabase
         }
 
         $this->maintenance($config, function (Connection $db) use ($driver, $database): void {
-            $db->statement($this->dropSql($driver, $database));
+            $this->dropIfExists($db, $driver, $database);
             $db->statement('create database '.$this->quote($driver, $database));
         });
 
@@ -99,7 +100,7 @@ final class ScratchDatabase
         $config = $this->app['config'] ?? (array) config("database.connections.{$connection}");
         $this->release($connection);
         $driver = (string) $config['driver'];
-        $this->maintenance($config, fn (Connection $db) => $db->statement($this->dropSql($driver, $database)));
+        $this->maintenance($config, fn (Connection $db) => $this->dropIfExists($db, $driver, $database));
     }
 
     /**
@@ -114,7 +115,7 @@ final class ScratchDatabase
             throw new RuntimeException("refused: {$database} is not a scratch database.");
         }
         $driver = (string) $config['driver'];
-        $this->maintenance($config, fn (Connection $db) => $db->statement($this->dropSql($driver, $database)));
+        $this->maintenance($config, fn (Connection $db) => $this->dropIfExists($db, $driver, $database));
     }
 
     /** Points the app back at its own database and keeps the scratch one (`--keep`). */
@@ -153,10 +154,32 @@ final class ScratchDatabase
         }
     }
 
-    private function dropSql(string $driver, string $database): string
+    /**
+     * `with (force)` (PostgreSQL 13+) ends the sessions still open on it: a drop must not depend on a leak elsewhere.
+     *
+     * PostgreSQL refuses the whole forced drop (SQLSTATE 42501, "permission denied to terminate process") when one
+     * session on the database is not the role's to end. Measured on 18.1 with a role that is not a superuser: the
+     * session was an autovacuum worker on the freshly loaded scratch database, one run out of two. A plain drop has no
+     * such limit, the server ends the autovacuum workers itself and waits for the rest; so the fallback ends this
+     * role's own sessions and drops without force.
+     */
+    private function dropIfExists(Connection $db, string $driver, string $database): void
     {
-        // `with (force)` (PostgreSQL 13+) ends the sessions still open on it: a drop must not depend on a leak elsewhere.
-        return 'drop database if exists '.$this->quote($driver, $database).($driver === 'pgsql' ? ' with (force)' : '');
+        $drop = 'drop database if exists '.$this->quote($driver, $database);
+        if ($driver !== 'pgsql') {
+            $db->statement($drop);
+
+            return;
+        }
+        try {
+            $db->statement($drop.' with (force)');
+        } catch (QueryException $e) {
+            if ((string) $e->getCode() !== '42501') {
+                throw $e;
+            }
+            $db->select('select pg_terminate_backend(pid) from pg_stat_activity where datname = ? and usename = current_user and pid <> pg_backend_pid()', [$database]);
+            $db->statement($drop);
+        }
     }
 
     /** The name already matched NAME (letters, digits, `_`): quoting is for case, not for injection. */
