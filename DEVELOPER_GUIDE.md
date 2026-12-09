@@ -3763,8 +3763,14 @@ ligado (`refresh_token_id:`); las demás sesiones y las lápidas se van.
 no pagaba el bcrypt y el reloj decía qué correos tienen cuenta. Ahora el
 `Hash::check()` corre siempre; sin usuario (o sin clave, como una cuenta creada
 por login social) compara contra un hash descartable hecho con el driver y el
-costo configurados (`dummyPasswordHash()`, uno por proceso y driver). El primer
-login sin usuario de cada proceso paga además el `make`.
+costo configurados (`dummyPasswordHash()`).
+
+Ese hash se **arma**, no se calcula: el encabezado de la config (`$2y$<rounds>$`, o
+`$argon2id$v=19$m=…,t=…,p=…$`) más bytes al azar, porque un `check` cuesta lo que
+dice el encabezado. Antes salía de un `Hash::make()` guardado en un `static`, y
+PHP vacía los `static` al terminar cada request: cada correo inexistente pagaba
+`make` + `check`, el doble que una clave mala (medido: 458 ms contra 251). Un
+driver propio, que no sea `bcrypt`, `argon` ni `argon2id`, sigue usando `make`.
 
 #### 3.23.6 «Equipo público»: el servidor corta a los 15 minutos sin uso
 

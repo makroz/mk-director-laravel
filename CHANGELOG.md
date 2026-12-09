@@ -12,6 +12,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > `canMk()`**, y no avisa. El cableado correcto (`path repository` con symlink)
 > está en `docs/guides/ARRANQUE.md` del monorepo.
 
+## [UNRELEASED] — Login: un correo inexistente ya no tarda el doble
+
+- **Fix (seguridad): el login delataba por el reloj qué correos tienen cuenta.** Un correo
+  inexistente compara contra un hash descartable (`dummyPasswordHash()`), que salía de un
+  `Hash::make()` guardado en un `static`. PHP vacía los `static` al terminar cada request, así
+  que cada correo inexistente pagaba `make` + `check`: medido 458 ms contra 251 ms de una clave
+  mala. Ahora el hash se arma con el encabezado de la config (algoritmo y costo) y bytes al azar,
+  sin calcular nada: los dos casos pagan un solo `check`. Mismo contrato HTTP. Un driver propio
+  sigue usando `make`.
+
 ## [UNRELEASED] — `mk-studio:perf`: el borrado de la base temporal no depende del autovacuum
 
 - **Fix: `mk-studio:perf` fallaba de forma intermitente en PostgreSQL con un rol que no es
