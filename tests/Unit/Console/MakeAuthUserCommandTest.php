@@ -920,7 +920,6 @@ function feedback10Invoke(string $method, array $args): mixed
 {
     $command = new MakeAuthUserCommand;
     $ref = new \ReflectionMethod($command, $method);
-    $ref->setAccessible(true);
 
     return $ref->invoke($command, ...$args);
 }

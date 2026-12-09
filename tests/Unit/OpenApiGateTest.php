@@ -92,7 +92,6 @@ test('OpenAPI route registration is a no-op when enabled=false (early-return wit
 
     $provider = new MkServiceProvider($container);
     $method = new \ReflectionMethod($provider, 'registerOpenApiRoutes');
-    $method->setAccessible(true);
 
     // Si enabled=false, la invocación NO debe tocar Route facade
     // (no requiere resolución de 'router' en el container — early-return).

@@ -21,7 +21,6 @@ uses(MkLaravelTestCase::class);
 function storageRoleInvoke(string $method, array $args): mixed
 {
     $ref = new ReflectionMethod(new MakeAuthUserCommand, $method);
-    $ref->setAccessible(true);
 
     return $ref->invoke(new MakeAuthUserCommand, ...$args);
 }

@@ -555,7 +555,6 @@ test('la clave de cache distingue el tenant aunque el SQL sea identico', functio
         }
 
         $metodo = new ReflectionMethod($controller, 'buildQueryCacheKey');
-        $metodo->setAccessible(true);
 
         // La MISMA query para los dos: si el tenant no estuviera en la clave,
         // no habria nada que los distinga.

@@ -133,7 +133,6 @@ function scopeCommand(): DiscoverAbilitiesCommand
 function invocar(DiscoverAbilitiesCommand $cmd, string $metodo, array $args)
 {
     $m = (new ReflectionClass($cmd))->getMethod($metodo);
-    $m->setAccessible(true);
 
     return $m->invokeArgs($cmd, $args);
 }

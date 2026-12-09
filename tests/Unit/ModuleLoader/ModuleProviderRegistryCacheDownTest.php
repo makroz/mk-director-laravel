@@ -287,7 +287,6 @@ test('un valor cacheado que no es una lista se ignora y se rescanea', function (
 
     $clave = (function () use ($registry) {
         $m = new ReflectionMethod($registry, 'cacheKey');
-        $m->setAccessible(true);
 
         return (string) $m->invoke($registry);
     })();

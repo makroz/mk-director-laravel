@@ -93,7 +93,6 @@ function correrAutoDiscover(?Container $app = null): bool
     $provider = new MkServiceProvider($app ?? containerDeConsola());
 
     $m = new ReflectionMethod($provider, 'registerAutoDiscoverAbilities');
-    $m->setAccessible(true);
     $m->invoke($provider);
 
     return true;

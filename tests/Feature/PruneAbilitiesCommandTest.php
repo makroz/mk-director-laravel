@@ -46,7 +46,6 @@ function pruneCommand(): PruneAbilitiesCommand
 function invocarPrune(PruneAbilitiesCommand $cmd, string $metodo, array $args = [])
 {
     $m = (new ReflectionClass($cmd))->getMethod($metodo);
-    $m->setAccessible(true);
 
     return $m->invokeArgs($cmd, $args);
 }
