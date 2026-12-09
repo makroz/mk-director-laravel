@@ -127,7 +127,23 @@ function perfDropTestDatabase(string $name): void
     if (! str_starts_with($name, PERF_APP_DB)) {
         throw new LogicException("not a test database: {$name}");
     }
-    perfPdo()->exec(perfServer()['driver'] === 'pgsql' ? "drop database if exists \"{$name}\" with (force)" : "drop database if exists `{$name}`");
+    if (perfServer()['driver'] !== 'pgsql') {
+        perfPdo()->exec("drop database if exists `{$name}`");
+
+        return;
+    }
+    $pdo = perfPdo();
+    try {
+        $pdo->exec("drop database if exists \"{$name}\" with (force)");
+    } catch (PDOException $e) {
+        // An autovacuum worker on the database: a role that is not a superuser may not end it, so the forced drop is
+        // refused whole. Same fallback as ScratchDatabase::dropIfExists().
+        if ($e->getCode() !== '42501') {
+            throw $e;
+        }
+        $pdo->exec("select pg_terminate_backend(pid) from pg_stat_activity where datname = '{$name}' and usename = current_user and pid <> pg_backend_pid()");
+        $pdo->exec("drop database if exists \"{$name}\"");
+    }
 }
 
 /** @return array<string, int> every table of the app database => its rows */
