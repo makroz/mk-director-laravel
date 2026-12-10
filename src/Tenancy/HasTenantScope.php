@@ -50,6 +50,10 @@ use Mk\Director\Plugins\Enterprise\MkMultiTenantPlugin;
  *  - The scope is also a no-op if no tenant id is resolved from the
  *    current {@see TenantContext}. This keeps console / queue jobs
  *    from accidentally hiding all rows.
+ *  - On `creating`, an EMPTY tenant column (null or '') is filled with
+ *    the current {@see TenantContext} tenant (the request header, or the
+ *    tenant of a `TenantContext::run()` in a job/command). An explicit value
+ *    is never overwritten; with no tenant in the context nothing is filled.
  *  - The scope can be bypassed per-query with:
  *    `Model::withoutGlobalScope('tenant')`.
  *  - The actual filter logic lives in {@see TenantScope}; this trait
@@ -100,6 +104,31 @@ trait HasTenantScope
         }
 
         static::addGlobalScope('tenant', new TenantScope);
+
+        // Fill the tenant column on create from the active TenantContext (the
+        // X-Tenant-ID header already resolved by TenantResolver and checked
+        // against the user by TenantMembershipGate, or the tenant of a
+        // `TenantContext::run()` in a job/command). Only an EMPTY column is
+        // filled: an explicit value is never overwritten. No tenant in the
+        // context = no-op (strict / fail_closed are enforced elsewhere).
+        static::creating(static function (Model $model): void {
+            $key = $model->getTenantKey();
+            $current = $model->getAttribute($key);
+
+            if ($current !== null && $current !== '') {
+                return;
+            }
+
+            if (! app()->bound(TenantContext::class)) {
+                return;
+            }
+
+            $tenantId = app(TenantContext::class)->current();
+
+            if ($tenantId !== null && $tenantId !== '') {
+                $model->setAttribute($key, $tenantId);
+            }
+        });
     }
 
     /**

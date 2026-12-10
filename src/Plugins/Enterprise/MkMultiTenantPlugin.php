@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Mk\Director\Plugins\Enterprise;
 
 use Mk\Director\Contracts\MkPluginInterface;
+use Mk\Director\Tenancy\TenantContext;
+use Mk\Director\Tenancy\TenantMembershipGate;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpKernel\Exception\UnauthorizedHttpException;
@@ -13,8 +15,17 @@ use Symfony\Component\HttpKernel\Exception\UnauthorizedHttpException;
  * MkMultiTenantPlugin
  *
  * Garantiza que todos los CRUDS ejecutados en SmartControllers estén
- * absolutamente blindados al `tenant_id` del token JWT/Session sin
- * depender en Global Scopes nativos (que los devs pueden olvidar aplicar).
+ * absolutamente blindados al tenant activo sin depender en Global Scopes
+ * nativos (que los devs pueden olvidar aplicar).
+ *
+ * Tenant source ({@see resolveTenantId()}): the user's own tenant
+ * (`getTenantId()`, then the legacy column). The {@see TenantContext} tenant
+ * (the X-Tenant-ID header) replaces it only when
+ * {@see TenantMembershipGate::allows()} lets the user act there
+ * (`belongsToTenant()` or the cross-tenant ability): the context is the raw
+ * header, checked against the user only on mk.auth routes. Without an
+ * authenticated user, or for a user without tenant and without that
+ * permission, nothing resolves (strict mode: 401).
  *
  * Security:
  *  - The tenant column is restricted to a hardcoded whitelist
@@ -218,12 +229,31 @@ class MkMultiTenantPlugin implements MkPluginInterface
         //
         // BC: the fallback to direct property access is preserved for
         // legacy consumers whose User model predates the trait.
-        if (method_exists($user, 'getTenantId')) {
-            return $user->getTenantId();
+        $userTenantId = method_exists($user, 'getTenantId')
+            ? $user->getTenantId()
+            : ($user->{$this->tenantColumn} ?? null);
+
+        if ($userTenantId === '') {
+            $userTenantId = null;
         }
 
-        // Legacy fallback: acceso directo a la columna configurada.
-        return $user->{$this->tenantColumn} ?? null;
+        // S6b: the request tenant (the X-Tenant-ID header TenantResolver put
+        // in the TenantContext) wins only when TenantMembershipGate::allows()
+        // lets this user act there: belongsToTenant() or the cross-tenant
+        // ability. The context is the raw header, checked against the user only
+        // on mk.auth routes, so it is never trusted alone. Otherwise the user's
+        // own tenant, or null for a user without one (strict: 401).
+        if (app()->bound(TenantContext::class)) {
+            $contextTenantId = app(TenantContext::class)->current();
+
+            if ($contextTenantId !== null && $contextTenantId !== ''
+                && (string) $contextTenantId !== (string) $userTenantId
+                && app(TenantMembershipGate::class)->allows($user, $contextTenantId)) {
+                return $contextTenantId;
+            }
+        }
+
+        return $userTenantId;
     }
 
     protected function isStrict(): bool

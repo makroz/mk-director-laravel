@@ -2856,9 +2856,9 @@ php artisan mk:auth:create-super-admin --scope=admin --tenant=<id|slug> \
 🔴 **El comando escribía la fila sin tocar la columna de tenant.** En un scope
 generado con `--multi-tenant` esa columna sale `nullable`, así que el primer
 usuario —el que tiene la ability `*`— quedaba con tenant **nulo** y nadie se
-enteraba. Y un usuario sin tenant es exactamente el que `TenantMembershipGate`
-deja pasar con **cualquier** `X-Tenant-ID`: el gate sólo compara cuando
-`getTenantId()` no es null, con null devuelve "seguí". Del otro lado, en cuanto
+enteraba. Y un usuario sin tenant era exactamente el que `TenantMembershipGate`
+dejaba pasar con **cualquier** `X-Tenant-ID` (hoy da 403 salvo que tenga la
+ability `tenancy.any`: ver «Cruzar de tenant» más abajo). Del otro lado, en cuanto
 el consumidor endurece la columna a `NOT NULL`, el comando muere con un
 `SQLSTATE[23502]` crudo que no dice qué falta.
 
@@ -2882,9 +2882,9 @@ La forma manda: **la columna existe o no existe**.
   **avisando** que no se pudo verificar.
 - **`--without-tenant`**: opt-in explícito al usuario sin tenant, y **sólo si la
   columna admite null**. Con `NOT NULL` se niega apuntando a `--tenant`, en vez
-  de dejar que la base tire el `23502`. Cuando procede, el aviso nombra el
-  riesgo concreto: ese usuario pasa el `TenantMembershipGate` con cualquier
-  `X-Tenant-ID`.
+  de dejar que la base tire el `23502`. Ese usuario no opera en ningún tenant
+  hasta que se le dé `tenancy.any` (ver «Cruzar de tenant»): el
+  `TenantMembershipGate` le da 403 con cualquier `X-Tenant-ID`.
 - **Idempotencia**: segunda corrida con el MISMO tenant → "No se creó nada",
   como siempre. Con OTRO tenant → se **niega**. El login es único global, así
   que "el mismo email en otro tenant" no es un usuario nuevo: es el mismo
@@ -2898,6 +2898,47 @@ La forma manda: **la columna existe o no existe**.
 columna de tenant falla hasta que agregue `--tenant=`. Es el punto: antes pasaba
 creando un usuario sin tenant. Y los usuarios ya creados así no se tocan —
 revisalos con `select id, <loginField> from <tabla> where <columna> is null`.
+
+##### Cruzar de tenant (`belongsToTenant()` y `tenancy.any`)
+
+`TenantMembershipGate` (en `mk.auth`) deja a un usuario con `getTenantId()`
+actuar en el tenant T del request sólo si:
+
+1. T es su propio tenant;
+2. `belongsToTenant(T)` dice que sí: por defecto compara con su propio tenant;
+   un proyecto con usuarios en varios tenants lo sobreescribe en el modelo para
+   leer su tabla de membresías;
+3. tiene la ability `mk_director.tenant.cross_tenant_ability` (default
+   `tenancy.any`, env `MK_TENANT_CROSS_TENANT_ABILITY`) **por nombre exacto**,
+   por rol o grant directo.
+
+Si no, 403 `ERR_TENANT_MISMATCH`, también para un usuario **sin** tenant (antes
+pasaba con cualquier header). `*` y `tenancy.*` **no** cuentan: con roles por
+tenant, el dueño de un tenant tiene `super-admin` con `*` dentro de SU tenant, y
+con `canMk()` cada dueño navegaría todos. Tampoco cuentan las abilities del token.
+Así que un super-admin de la plataforma cruza tenants sólo si se le da:
+
+```bash
+php artisan mk:auth:grant admin root@example.com --abilities=tenancy.any
+```
+
+o con `$user->giveAbilityTo('tenancy.any')`, o agregándola a un rol de la
+plataforma (`tenant_id` null).
+
+**Quién la otorga.** Por HTTP, `AccessGrantGuard` sólo deja darla, quitarla,
+asignar o quitar un rol que la tiene, meterla o sacarla de un rol, y crearla,
+renombrar a ella o borrarla, a quien la tiene **por nombre exacto** (`*` no
+alcanza: si no, el dueño de un tenant se la daría a los suyos) → si no, 403
+`ERR_ACCESS_NOT_HELD`. Y nunca con un tenant en el contexto, ni quien la tiene
+→ 403 `ERR_PLATFORM_ABILITY`. La consola (`mk:auth:grant`, seeders) no tiene
+actor y la otorga: es el camino del operador para darla la primera vez.
+`mk:prune-abilities` no la poda, ni con `--incluir-otorgadas`.
+
+`MkMultiTenantPlugin` sigue la misma regla
+(`TenantMembershipGate::allows()`): usa el tenant del header sólo si el usuario
+puede actuar ahí; si no, el suyo, y sin tenant propio nada (401 en `strict_mode`).
+Un usuario **sin** `HasTenantMembership` sigue con LAR-05
+(`ERR_TENANT_MEMBERSHIP_REQUIRED` en strict, salvo la allowlist).
 
 
 #### 3.19.5 Modelo, migración y rutas generadas

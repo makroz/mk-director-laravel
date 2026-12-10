@@ -1368,6 +1368,17 @@ return [
         'fail_closed' => filter_var(env('MK_TENANT_FAIL_CLOSED', false), FILTER_VALIDATE_BOOLEAN),
 
         /*
+         | CRUZAR DE TENANT. Un usuario con tenant (o sin tenant) actúa en el
+         | tenant del header sólo si es el suyo, si `belongsToTenant()` dice que
+         | sí, o si tiene ESTA ability por nombre exacto (rol o grant directo).
+         | `*` no la cubre: el dueño de un tenant tiene `*` dentro de su tenant.
+         | Para que un super-admin navegue tenants, dásela a él o a su rol:
+         |   php artisan mk:auth:grant admin <login> --abilities=tenancy.any
+         | Vacío = nadie cruza por permiso. Ver TenantMembershipGate::allows().
+         */
+        'cross_tenant_ability' => env('MK_TENANT_CROSS_TENANT_ABILITY', 'tenancy.any'),
+
+        /*
          | ROLES POR TENANT (opt-in). Sin esto los roles son GLOBALES: en un
          | consumer multi-tenant, el CRUD de roles de un tenant edita, vacía o
          | borra los roles que usan TODOS los demás (medido en NetPizza, 200).

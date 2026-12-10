@@ -9,6 +9,7 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
+use Mk\Director\Tenancy\TenantMembershipGate;
 use Throwable;
 
 /**
@@ -30,7 +31,8 @@ use Throwable;
  *
  *  1. La declara el discovery (atributos, docblocks, provider o `$mkConfig`).
  *  2. La exige alguna ruta por el middleware `mk.ability:`.
- *  3. Sale del config (`mk_director.auth.abilities.*`).
+ *  3. Sale del config (`mk_director.auth.abilities.*`, y la de cruzar tenants:
+ *     `mk_director.tenant.cross_tenant_ability`).
  *  4. Es el wildcard `*`.
  *  5. Está OTORGADA a un rol o a un usuario — salvo `--incluir-otorgadas`.
  *
@@ -197,6 +199,13 @@ class PruneAbilitiesCommand extends Command
             if (is_string($nombre) && $nombre !== '') {
                 $vivas[] = $nombre;
             }
+        }
+
+        //    La de cruzar tenants (S6b, default `tenancy.any`): la pide el gate,
+        //    no una ruta ni un atributo. Podarla con `--incluir-otorgadas` le
+        //    sacaría a la plataforma el permiso de navegar tenants.
+        if (($cruzar = TenantMembershipGate::crossTenantAbility()) !== null) {
+            $vivas[] = $cruzar;
         }
 
         return array_values(array_unique($vivas));

@@ -307,10 +307,11 @@ final class MeseroPorCi extends AuthUser
  *
  * El comando creaba el usuario SIN tocar la columna de tenant. En un scope
  * generado con `--multi-tenant` la columna sale `nullable`, así que la fila
- * quedaba con tenant nulo y NADIE se enteraba: es el caso que el
- * `TenantMembershipGate` deja pasar con CUALQUIER `X-Tenant-ID`
- * (`$userTenantId !== null && ...` — con null no compara nada y devuelve
- * `null`, o sea "seguí"). Y en cuanto el consumidor endurece la columna a
+ * quedaba con tenant nulo y NADIE se enteraba: antes el
+ * `TenantMembershipGate` dejaba pasar a ese usuario con CUALQUIER
+ * `X-Tenant-ID`; hoy recibe 403 `ERR_TENANT_MISMATCH` salvo que tenga el
+ * ability de cruzar tenants (`tenant.cross_tenant_ability`). Y en cuanto el
+ * consumidor endurece la columna a
  * `NOT NULL`, el mismo comando muere con un `23502` crudo que no dice qué
  * falta.
  */
