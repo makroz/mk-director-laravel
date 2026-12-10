@@ -11,6 +11,8 @@ use Mk\Director\Auth\Models\Ability;
 use Mk\Director\Auth\Models\AuthUser;
 use Mk\Director\Auth\Models\Role;
 use Mk\Director\Auth\Services\AbilityResolver;
+use Mk\Director\Tenancy\TenantContext;
+use Mk\Director\Tenancy\TenantMembershipGate;
 
 /**
  * Frena la escalada de privilegios por el CRUD de usuarios.
@@ -86,7 +88,11 @@ class AccessGrantGuard
     /** Con `roles_per_tenant`: un rol que no es del tenant del contexto. */
     public const ERR_PLATFORM_ROLE = 'ERR_PLATFORM_ROLE';
 
-    /** Con `roles_per_tenant`: el catálogo de abilities es de la plataforma. */
+    /**
+     * Con `roles_per_tenant`: el catálogo de abilities es de la plataforma.
+     * También: la ability de cruzar tenants no se otorga con un tenant en el
+     * contexto (S6b, {@see assertMayChangeCrossTenantAbility()}).
+     */
     public const ERR_PLATFORM_ABILITY = 'ERR_PLATFORM_ABILITY';
 
     /**
@@ -127,13 +133,16 @@ class AccessGrantGuard
                 ->get();
 
             foreach ($roles as $role) {
+                $this->assertMayChangeCrossTenantAbility($actor, $role->abilities->pluck('name')->all());
                 $this->assertHoldsAll($actor, $checked($role->abilities->pluck('name')->all()));
             }
         }
 
         if ($abilityNames !== null) {
             $current = $target->directAbilities->pluck('name')->all();
-            $this->assertHoldsAll($actor, $checked($this->symmetricDifference($current, $abilityNames)));
+            $changed = $this->symmetricDifference($current, $abilityNames);
+            $this->assertMayChangeCrossTenantAbility($actor, $changed);
+            $this->assertHoldsAll($actor, $checked($changed));
         }
     }
 
@@ -228,6 +237,12 @@ class AccessGrantGuard
 
         $this->assertRoleBelongsToActingTenant($role);
 
+        // Antes del atajo de `*`: el dueño de un tenant tiene `*` y no otorga
+        // la ability de cruzar tenants (S6b).
+        if ($nextAbilities !== null) {
+            $this->assertMayChangeCrossTenantAbility($actor, $this->symmetricDifference($role->abilities()->pluck('name')->all(), $nextAbilities));
+        }
+
         if (! $actor instanceof AuthUser || $this->holds($actor, '*')) {
             return;
         }
@@ -283,7 +298,9 @@ class AccessGrantGuard
             return;
         }
 
-        $this->assertHoldsAbilityNames($actor, array_filter([$ability?->name, $newName], 'is_string'));
+        $names = array_filter([$ability?->name, $newName], 'is_string');
+        $this->assertMayChangeCrossTenantAbility($actor, $names);
+        $this->assertHoldsAbilityNames($actor, $names);
     }
 
     /**
@@ -296,7 +313,47 @@ class AccessGrantGuard
     {
         $this->assertAbilityCatalogIsWritable();
         $this->assertAbilityNotFixed($ability);
+        $this->assertMayChangeCrossTenantAbility($actor, [$ability->name]);
         $this->assertHoldsAbilityNames($actor, [$ability->name]);
+    }
+
+    /**
+     * S6b: la ability de cruzar tenants (`mk_director.tenant.cross_tenant_ability`,
+     * default `tenancy.any`) la otorga, la quita, la mete o la saca de un rol, la
+     * crea, la renombra o la borra SÓLO quien la tiene por NOMBRE EXACTO, y nunca
+     * con un tenant en el contexto.
+     *
+     * 🔴 POR QUÉ NO ALCANZA `holds()`. `holds()` acepta `*`, y con roles por
+     * tenant el dueño de un tenant tiene `*` dentro de SU tenant: le daba
+     * `tenancy.any` a cualquiera de los suyos, que pasaba a navegar todos los
+     * tenants. El chequeo exacto es el mismo del gate
+     * ({@see TenantMembershipGate::holdsCrossTenantAbility()}), no una copia.
+     *
+     * Sin actor (consola, seeders, `mk:auth:grant`) pasa: es el camino del
+     * operador para darla la primera vez, y no hay cuenta que escale.
+     *
+     * @param  array<int, string>  $names  Los nombres que cambian.
+     *
+     * @throws AccessGrantDeniedException
+     */
+    private function assertMayChangeCrossTenantAbility(?Authenticatable $actor, array $names): void
+    {
+        $ability = TenantMembershipGate::crossTenantAbility();
+
+        if ($ability === null || ! $actor instanceof AuthUser || ! in_array($ability, $names, true)) {
+            return;
+        }
+
+        if (app()->bound(TenantContext::class) && app(TenantContext::class)->current() !== null) {
+            throw new AccessGrantDeniedException(
+                'Cruzar de tenant lo otorga la plataforma: no se concede desde un tenant.',
+                self::ERR_PLATFORM_ABILITY,
+            );
+        }
+
+        if (! TenantMembershipGate::holdsCrossTenantAbility($actor)) {
+            throw new AccessGrantDeniedException("No puede conceder ni quitar un acceso que no tiene: {$ability}.", self::ERR_ACCESS_NOT_HELD);
+        }
     }
 
     /**

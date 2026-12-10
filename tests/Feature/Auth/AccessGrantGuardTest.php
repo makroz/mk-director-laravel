@@ -372,3 +372,137 @@ test('el rechazo se renderiza como 403 con el sobre del paquete y el código esp
         expect($body['__extraData']['code'])->toBe('ERR_SELF_ACCESS_CHANGE');
     }
 });
+
+// ── S6b: the cross-tenant ability is never handed out by a tenant owner ─────
+//
+// `TenantMembershipGate` lets a user act in another tenant with the ability
+// `mk_director.tenant.cross_tenant_ability` (default `tenancy.any`) by EXACT
+// name. A tenant owner holds `*` inside its tenant, and `*` covers every name
+// in `holds()`: without these rules that owner hands `tenancy.any` to anyone of
+// its tenant, who then browses every tenant. Granting it (direct grant, role,
+// role sync, ability rename/create/delete) needs the actor to hold it by exact
+// name, and is refused while a tenant is in context.
+
+/** Sets the tenant the request is acting in. */
+function guardActingTenant(string $tenantId): void
+{
+    app(\Mk\Director\Tenancy\TenantContext::class)->set($tenantId);
+}
+
+test('🔴 S6b: an owner with `*` cannot grant tenancy.any directly', function () {
+    bootGuardWorld($this);
+    guardRole('super-admin', 'admin', ['*']);
+    $owner = guardUser(GuardAdmin::class, 'dueño', [], ['super-admin']);
+    $staff = guardUser(GuardAdmin::class, 'mozo');
+
+    expect(guardDenial(fn () => app(AccessGrantGuard::class)->assertCanChangeAccess($owner, $staff, null, ['tenancy.any'])))
+        ->toBe(AccessGrantGuard::ERR_ACCESS_NOT_HELD);
+});
+
+test('S6b: whoever holds tenancy.any by exact name grants it, with no tenant in context', function () {
+    bootGuardWorld($this);
+    $platform = guardUser(GuardAdmin::class, 'plataforma', ['tenancy.any']);
+    $staff = guardUser(GuardAdmin::class, 'soporte');
+
+    expect(guardDenial(fn () => app(AccessGrantGuard::class)->assertCanChangeAccess($platform, $staff, null, ['tenancy.any'])))->toBeNull();
+});
+
+test('🔴 S6b: with a tenant in context nobody grants tenancy.any, not even its holder', function () {
+    bootGuardWorld($this);
+    $platform = guardUser(GuardAdmin::class, 'plataforma', ['tenancy.any']);
+    $staff = guardUser(GuardAdmin::class, 'soporte');
+    guardActingTenant('t-a');
+
+    expect(guardDenial(fn () => app(AccessGrantGuard::class)->assertCanChangeAccess($platform, $staff, null, ['tenancy.any'])))
+        ->toBe(AccessGrantGuard::ERR_PLATFORM_ABILITY);
+});
+
+test('S6b: taking tenancy.any away needs the same (an owner with `*` cannot)', function () {
+    bootGuardWorld($this);
+    guardRole('super-admin', 'admin', ['*']);
+    $owner = guardUser(GuardAdmin::class, 'dueño', [], ['super-admin']);
+    $staff = guardUser(GuardAdmin::class, 'soporte', ['tenancy.any']);
+
+    expect(guardDenial(fn () => app(AccessGrantGuard::class)->assertCanChangeAccess($owner, $staff, null, [])))
+        ->toBe(AccessGrantGuard::ERR_ACCESS_NOT_HELD);
+});
+
+test('🔴 S6b: assigning a role that carries tenancy.any needs it by exact name', function () {
+    bootGuardWorld($this);
+    guardRole('super-admin', 'admin', ['*']);
+    guardRole('navegante', 'admin', ['tenancy.any']);
+    $owner = guardUser(GuardAdmin::class, 'dueño', [], ['super-admin']);
+    $platform = guardUser(GuardAdmin::class, 'plataforma', ['tenancy.any']);
+    $staff = guardUser(GuardAdmin::class, 'soporte');
+    $guard = app(AccessGrantGuard::class);
+
+    expect(guardDenial(fn () => $guard->assertCanChangeAccess($owner, $staff, ['navegante'], null)))->toBe(AccessGrantGuard::ERR_ACCESS_NOT_HELD);
+    expect(guardDenial(fn () => $guard->assertCanChangeAccess($platform, $staff, ['navegante'], null)))->toBeNull();
+});
+
+test('🔴 S6b: an owner with `*` cannot sync tenancy.any into a role (the `*` shortcut does not skip it)', function () {
+    bootGuardWorld($this);
+    guardRole('super-admin', 'admin', ['*']);
+    $cashier = guardRole('cajero', 'admin', ['admin.orders.view']);
+    $owner = guardUser(GuardAdmin::class, 'dueño', [], ['super-admin']);
+    $platform = guardUser(GuardAdmin::class, 'plataforma', ['tenancy.any']);
+    $guard = app(AccessGrantGuard::class);
+
+    expect(guardDenial(fn () => $guard->assertCanChangeRole($owner, $cashier, ['admin.orders.view', 'tenancy.any'])))->toBe(AccessGrantGuard::ERR_ACCESS_NOT_HELD);
+    // only the names that change are checked: the holder adds tenancy.any
+    expect(guardDenial(fn () => $guard->assertCanChangeRole($platform, $cashier, ['admin.orders.view', 'tenancy.any'])))->toBeNull();
+});
+
+test('S6b: syncing tenancy.any into a role with a tenant in context is refused', function () {
+    bootGuardWorld($this);
+    $cashier = guardRole('cajero', 'admin', []);
+    $platform = guardUser(GuardAdmin::class, 'plataforma', ['tenancy.any']);
+    guardActingTenant('t-a');
+
+    expect(guardDenial(fn () => app(AccessGrantGuard::class)->assertCanChangeRole($platform, $cashier, ['tenancy.any'])))
+        ->toBe(AccessGrantGuard::ERR_PLATFORM_ABILITY);
+});
+
+test('🔴 S6b: an owner with `*` cannot rename an ability to tenancy.any, create it, or delete it', function () {
+    bootGuardWorld($this);
+    guardRole('super-admin', 'admin', ['*']);
+    $owner = guardUser(GuardAdmin::class, 'dueño', [], ['super-admin']);
+    $view = Ability::query()->create(['name' => 'admin.orders.view']);
+    $cross = Ability::query()->create(['name' => 'tenancy.any']);
+    $guard = app(AccessGrantGuard::class);
+
+    expect(guardDenial(fn () => $guard->assertCanChangeAbility($owner, $view, 'tenancy.any')))->toBe(AccessGrantGuard::ERR_ACCESS_NOT_HELD);
+    expect(guardDenial(fn () => $guard->assertCanChangeAbility($owner, null, 'tenancy.any')))->toBe(AccessGrantGuard::ERR_ACCESS_NOT_HELD);
+    expect(guardDenial(fn () => $guard->assertCanDeleteAbility($owner, $cross)))->toBe(AccessGrantGuard::ERR_ACCESS_NOT_HELD);
+    // other names keep the `*` rule
+    expect(guardDenial(fn () => $guard->assertCanChangeAbility($owner, null, 'admin.orders.export')))->toBeNull();
+});
+
+test('S6b: with the config key empty nobody crosses by permission, and the grant is an ordinary name', function () {
+    bootGuardWorld($this);
+    config(['mk_director.tenant.cross_tenant_ability' => '']);
+    guardRole('super-admin', 'admin', ['*']);
+    $owner = guardUser(GuardAdmin::class, 'dueño', [], ['super-admin']);
+    $staff = guardUser(GuardAdmin::class, 'mozo');
+
+    expect(guardDenial(fn () => app(AccessGrantGuard::class)->assertCanChangeAccess($owner, $staff, null, ['tenancy.any'])))->toBeNull();
+});
+
+test('S6b: the name comes from mk_director.tenant.cross_tenant_ability', function () {
+    bootGuardWorld($this);
+    config(['mk_director.tenant.cross_tenant_ability' => 'platform.browse']);
+    guardRole('super-admin', 'admin', ['*']);
+    $owner = guardUser(GuardAdmin::class, 'dueño', [], ['super-admin']);
+    $staff = guardUser(GuardAdmin::class, 'mozo');
+
+    expect(guardDenial(fn () => app(AccessGrantGuard::class)->assertCanChangeAccess($owner, $staff, null, ['platform.browse'])))
+        ->toBe(AccessGrantGuard::ERR_ACCESS_NOT_HELD);
+});
+
+test('S6b: without an actor (console, seeders) tenancy.any is granted: it is the operator path', function () {
+    bootGuardWorld($this);
+    $staff = guardUser(GuardAdmin::class, 'soporte');
+    guardActingTenant('t-a');
+
+    expect(guardDenial(fn () => app(AccessGrantGuard::class)->assertCanChangeAccess(null, $staff, null, ['tenancy.any'])))->toBeNull();
+});

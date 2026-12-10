@@ -32,10 +32,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   usa el tenant del `TenantContext` sólo si el usuario puede actuar ahí; si no, el suyo. Un usuario
   sin tenant y sin el permiso no resuelve nada (401 en `strict_mode`), como antes de la entrada de
   abajo. Un usuario con tenant y `tenancy.any` (o miembro) ahora opera en el tenant del header.
+- **Quién otorga `tenancy.any`.** `AccessGrantGuard` exige tenerla por **nombre exacto** para darla o
+  quitarla como grant directo, para asignar o quitar un rol que la tiene, para meterla o sacarla de
+  un rol (también con `*`: el atajo de `*` ya no la saltea), y para crear, renombrar a ella o borrar
+  la ability → 403 `ERR_ACCESS_NOT_HELD`. Con un tenant en el contexto nadie la otorga, ni quien la
+  tiene → 403 `ERR_PLATFORM_ABILITY`. Así el dueño de un tenant (con `*`) no se la da a los suyos.
+  La consola (`mk:auth:grant`, seeders) no tiene actor y la otorga: es el camino del operador para
+  darla la primera vez.
+- **`mk:prune-abilities`** cuenta la ability de cruzar tenants como viva (no la poda ni con
+  `--incluir-otorgadas`). **`mk:auth:create-super-admin --without-tenant`** ya no avisa que el usuario
+  ve todos los tenants: avisa que recibe 403 hasta tener la ability y cómo dársela.
 - Usuarios sin `HasTenantMembership`: sin cambios (LAR-05, `ERR_TENANT_MEMBERSHIP_REQUIRED`,
   allowlist). Tests: `tests/Unit/Tenancy/TenantMembershipGateCrossTenantTest.php`,
   `tests/Unit/Tenancy/MkMultiTenantPluginContextTest.php`,
-  `tests/Feature/Tenancy/TenantIsolationMiddlewareChainTest.php`.
+  `tests/Feature/Tenancy/TenantIsolationMiddlewareChainTest.php`,
+  `tests/Feature/Auth/AccessGrantGuardTest.php`, `tests/Feature/Auth/AuthGrantCommandTest.php`,
+  `tests/Feature/Console/CrossTenantAbilityCommandsTest.php`.
 
 ## [UNRELEASED] — Tenancy: la columna del tenant se llena desde el contexto al crear
 

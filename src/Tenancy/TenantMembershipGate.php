@@ -145,9 +145,31 @@ class TenantMembershipGate
             return true;
         }
 
-        $ability = (string) $this->config->get('mk_director.tenant.cross_tenant_ability', 'tenancy.any');
+        return self::holdsCrossTenantAbility($user);
+    }
 
-        return $ability !== ''
+    /**
+     * El nombre de la ability de cruzar tenants
+     * (`mk_director.tenant.cross_tenant_ability`), o null si está vacío
+     * (nadie cruza por permiso). Lo leen también `AccessGrantGuard` (quién la
+     * otorga) y `mk:prune-abilities` (no se poda).
+     */
+    public static function crossTenantAbility(): ?string
+    {
+        $name = (string) config('mk_director.tenant.cross_tenant_ability', 'tenancy.any');
+
+        return $name === '' ? null : $name;
+    }
+
+    /**
+     * ¿`$user` tiene la ability de cruzar tenants por NOMBRE EXACTO (roles +
+     * grants directos)? `*` y `tenancy.*` no cuentan: ver {@see allows()}.
+     */
+    public static function holdsCrossTenantAbility(object $user): bool
+    {
+        $ability = self::crossTenantAbility();
+
+        return $ability !== null
             && method_exists($user, 'getEffectiveAbilities')
             && in_array($ability, $user->getEffectiveAbilities(), true);
     }

@@ -2923,7 +2923,18 @@ php artisan mk:auth:grant admin root@example.com --abilities=tenancy.any
 ```
 
 o con `$user->giveAbilityTo('tenancy.any')`, o agregándola a un rol de la
-plataforma (`tenant_id` null). `MkMultiTenantPlugin` sigue la misma regla
+plataforma (`tenant_id` null).
+
+**Quién la otorga.** Por HTTP, `AccessGrantGuard` sólo deja darla, quitarla,
+asignar o quitar un rol que la tiene, meterla o sacarla de un rol, y crearla,
+renombrar a ella o borrarla, a quien la tiene **por nombre exacto** (`*` no
+alcanza: si no, el dueño de un tenant se la daría a los suyos) → si no, 403
+`ERR_ACCESS_NOT_HELD`. Y nunca con un tenant en el contexto, ni quien la tiene
+→ 403 `ERR_PLATFORM_ABILITY`. La consola (`mk:auth:grant`, seeders) no tiene
+actor y la otorga: es el camino del operador para darla la primera vez.
+`mk:prune-abilities` no la poda, ni con `--incluir-otorgadas`.
+
+`MkMultiTenantPlugin` sigue la misma regla
 (`TenantMembershipGate::allows()`): usa el tenant del header sólo si el usuario
 puede actuar ahí; si no, el suyo, y sin tenant propio nada (401 en `strict_mode`).
 Un usuario **sin** `HasTenantMembership` sigue con LAR-05

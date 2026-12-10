@@ -218,3 +218,16 @@ test('falla si no le pedís nada, en vez de salir en verde sin hacer nada', func
     expect($exit)->toBe(1);
     expect($salida)->toContain('No pediste nada');
 });
+
+test('S6b: the console grants the cross-tenant ability (the operator path, no actor to escalate)', function () {
+    $operador = prepararScopeParaGrant($this);
+
+    [$exit, $salida] = correrGrant([
+        'scope' => 'operator',
+        'login' => 'mario@plataforma.test',
+        '--abilities' => 'tenancy.any',
+    ]);
+
+    expect($exit)->toBe(0, $salida);
+    expect($operador->fresh()->getEffectiveAbilities())->toContain('tenancy.any');
+});

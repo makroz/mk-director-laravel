@@ -52,9 +52,10 @@ use Symfony\Component\Console\Input\InputOption;
  * **`--tenant=` (el tenant del primer usuario)**: el comando escribía la fila
  * sin tocar la columna de tenant. En un scope generado con `--multi-tenant` esa
  * columna sale `nullable`, así que el super-admin quedaba con tenant NULO y
- * nadie se enteraba — y un usuario sin tenant es justo el que
- * {@see TenantMembershipGate} deja pasar con CUALQUIER
- * `X-Tenant-ID` (sólo compara si `getTenantId()` no es null). En cuanto el
+ * nadie se enteraba — y un usuario sin tenant era justo el que
+ * {@see TenantMembershipGate} dejaba pasar con CUALQUIER `X-Tenant-ID`. Hoy le
+ * da 403 hasta que tenga la ability de cruzar tenants (`tenancy.any`, se da con
+ * `mk:auth:grant <scope> <login> --abilities=tenancy.any`). En cuanto el
  * consumidor endurece la columna a `NOT NULL`, el mismo comando muere con un
  * `23502` crudo que no dice qué falta.
  *
@@ -114,7 +115,7 @@ class AuthCreateSuperAdminCommand extends Command
         {--scope=admin : Scope de auth del usuario (snake_case). El modelo sale de config/auth.php: el provider del guard del scope y el model de ese provider. Default: admin (BC).}
         {--no-roles : Crea SOLO el usuario, sin roles ni abilities. Para scopes que no usan RBAC (ej: generados con --no-rbac).}
         {--tenant= : Id (o slug, vía `mk_director.tenant.model`) del tenant dueño del usuario. OBLIGATORIO cuando la tabla del scope tiene columna de tenant.}
-        {--without-tenant : Crea el usuario SIN tenant. Sólo si la columna lo admite, y con aviso: un usuario sin tenant pasa el TenantMembershipGate con CUALQUIER X-Tenant-ID.}
+        {--without-tenant : Crea el usuario SIN tenant. Sólo si la columna lo admite. Un usuario sin tenant recibe 403 con cualquier X-Tenant-ID hasta que tenga la ability tenancy.any (mk:auth:grant <scope> <login> --abilities=tenancy.any).}
         {--email= : Email del super-admin (omite el prompt; BC para login field=email)}
         {--name= : Nombre (omite el prompt)}
         {--password= : Password en texto plano (omite el prompt; preferir prompt o env en CI)}
@@ -611,8 +612,11 @@ class AuthCreateSuperAdminCommand extends Command
             }
 
             $this->warn("⚠️  Se creará el {$this->scope} SIN tenant (`{$tenantColumn}` = null).");
-            $this->warn('   Un usuario sin tenant pasa el TenantMembershipGate con CUALQUIER X-Tenant-ID:');
-            $this->warn('   el gate sólo compara cuando el usuario TIENE tenant. Es un usuario que ve todos los tenants.');
+            $ability = TenantMembershipGate::crossTenantAbility();
+            $this->warn('   Con cualquier X-Tenant-ID recibe 403 (ERR_TENANT_MISMATCH) hasta que tenga la ability de cruzar tenants.');
+            $this->warn($ability === null
+                ? '   `mk_director.tenant.cross_tenant_ability` está vacío: ningún usuario cruza tenants por permiso.'
+                : "   Dásela con: php artisan mk:auth:grant {$this->scope} <login> --abilities={$ability}");
 
             return null;
         }
