@@ -17,11 +17,11 @@ use Symfony\Component\HttpKernel\Exception\UnauthorizedHttpException;
  * absolutamente blindados al tenant activo sin depender en Global Scopes
  * nativos (que los devs pueden olvidar aplicar).
  *
- * Tenant source ({@see resolveTenantId()}): the {@see TenantContext} first
- * (the X-Tenant-ID header, already checked against the user by
- * TenantMembershipGate), then the user's own tenant (`getTenantId()`, then
- * the legacy column) only when the context is empty. Without an
- * authenticated user nothing resolves (strict mode: 401).
+ * Tenant source ({@see resolveTenantId()}): the user's own tenant
+ * (`getTenantId()`, then the legacy column). Only a user without tenant (a
+ * super-admin) gets the {@see TenantContext} (the X-Tenant-ID header): the
+ * context is the raw header, checked against the user only on mk.auth routes.
+ * Without an authenticated user nothing resolves (strict mode: 401).
  *
  * Security:
  *  - The tenant column is restricted to a hardcoded whitelist
@@ -215,20 +215,6 @@ class MkMultiTenantPlugin implements MkPluginInterface
             return null;
         }
 
-        // The TenantContext comes first: it holds the X-Tenant-ID header
-        // already resolved by TenantResolver and checked against this user by
-        // TenantMembershipGate (403 ERR_TENANT_MISMATCH before the controller
-        // runs). The user's own tenant is only the fallback when the context
-        // is empty. Without a user (above) nothing resolves, so the strict 401
-        // is unchanged.
-        if (app()->bound(TenantContext::class)) {
-            $contextTenantId = app(TenantContext::class)->current();
-
-            if ($contextTenantId !== null && $contextTenantId !== '') {
-                return $contextTenantId;
-            }
-        }
-
         // R-PKG-024 (rc13): if the user model implements `getTenantId()`
         // (typically via the `HasTenantMembership` trait), use the
         // method as the preferred resolver. This matches the pattern
@@ -239,12 +225,28 @@ class MkMultiTenantPlugin implements MkPluginInterface
         //
         // BC: the fallback to direct property access is preserved for
         // legacy consumers whose User model predates the trait.
-        if (method_exists($user, 'getTenantId')) {
-            return $user->getTenantId();
+        $userTenantId = method_exists($user, 'getTenantId')
+            ? $user->getTenantId()
+            : ($user->{$this->tenantColumn} ?? null);
+
+        if ($userTenantId !== null && $userTenantId !== '') {
+            return $userTenantId;
         }
 
-        // Legacy fallback: acceso directo a la columna configurada.
-        return $user->{$this->tenantColumn} ?? null;
+        // A user without tenant (a super-admin) works in the request's tenant:
+        // the X-Tenant-ID header that TenantResolver put in the TenantContext,
+        // as TenantMembershipGate already allows on mk.auth routes. The user's
+        // own tenant always wins above, because the context is the raw header
+        // and nothing checks it against the user on routes without mk.auth.
+        if (app()->bound(TenantContext::class)) {
+            $contextTenantId = app(TenantContext::class)->current();
+
+            if ($contextTenantId !== null && $contextTenantId !== '') {
+                return $contextTenantId;
+            }
+        }
+
+        return $userTenantId;
     }
 
     protected function isStrict(): bool

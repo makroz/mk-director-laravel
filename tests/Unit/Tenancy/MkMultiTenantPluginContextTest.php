@@ -14,14 +14,15 @@ use Mockery;
 use Symfony\Component\HttpKernel\Exception\UnauthorizedHttpException;
 
 /**
- * `MkMultiTenantPlugin` reads the tenant from the {@see TenantContext} first.
+ * `MkMultiTenantPlugin` uses the user's own tenant (`getTenantId()`, then the
+ * legacy column) and reads the {@see TenantContext} only for a user without one.
  *
- * The context holds the X-Tenant-ID header already resolved by
- * `TenantResolver` and checked against the user by `TenantMembershipGate`
- * (403 ERR_TENANT_MISMATCH before the controller runs). Only when the context
- * is empty does the plugin fall back to the user's tenant (`getTenantId()`,
- * then the legacy column). Without an authenticated user it still resolves
- * nothing, so its 401s stay as they were.
+ * The context holds the raw X-Tenant-ID header: `TenantResolver` sets it before
+ * authentication and only `mk.auth` (TenantMembershipGate) checks it against the
+ * user. On a route authenticated another way, trusting it first would let a user
+ * of tenant A read and write tenant B. A user without tenant (a super-admin)
+ * works in the header's tenant, as the gate already allows. Without an
+ * authenticated user nothing resolves, so the 401s stay as they were.
  */
 uses(MkLaravelTestCase::class);
 
@@ -56,14 +57,16 @@ function contextPluginSetTenant(string|int $tenantId): void
     app()->instance(TenantContext::class, $context);
 }
 
-test('beforeSave prefers the context tenant over the user tenant when both exist', function () {
+test('beforeSave keeps the user tenant over a different context tenant', function () {
+    // Off mk.auth routes nothing checks the header against the user, so a
+    // user with a tenant never writes into the header's tenant.
     contextPluginSetTenant('t-header');
     $data = ['name' => 'x'];
 
     (new MkMultiTenantPlugin(['column' => 'client_id']))
         ->beforeSave(contextPluginRequest(contextPluginUser('t-user')), $data, 'create');
 
-    expect($data['client_id'])->toBe('t-header');
+    expect($data['client_id'])->toBe('t-user');
 });
 
 test('beforeSave falls back to the user tenant when the context is empty', function () {
@@ -97,17 +100,27 @@ test('a super-admin without tenant (getTenantId() null) gets the context tenant'
     expect($data['tenant_id'])->toBe('t-header');
 });
 
-test('beforeDelete compares the row against the context tenant', function () {
+test('beforeDelete compares the row against the user tenant, not a different context tenant', function () {
     contextPluginSetTenant('t-header');
     $model = new \stdClass;
-    $model->client_id = 't-user';
+    $model->client_id = 't-header';
 
     expect(fn () => (new MkMultiTenantPlugin(['column' => 'client_id']))
         ->beforeDelete($model, contextPluginRequest(contextPluginUser('t-user'), 'DELETE')))
         ->toThrow(UnauthorizedHttpException::class);
 });
 
-test('beforeQuery filters by the context tenant', function () {
+test('beforeDelete of a user without tenant compares the row against the context tenant', function () {
+    contextPluginSetTenant('t-header');
+    $model = new \stdClass;
+    $model->client_id = 't-other';
+
+    expect(fn () => (new MkMultiTenantPlugin(['column' => 'client_id']))
+        ->beforeDelete($model, contextPluginRequest(contextPluginUser(null), 'DELETE')))
+        ->toThrow(UnauthorizedHttpException::class);
+});
+
+test('beforeQuery of a user without tenant filters by the context tenant', function () {
     contextPluginSetTenant('t-header');
 
     $model = new class extends Model
@@ -117,6 +130,23 @@ test('beforeQuery filters by the context tenant', function () {
     $query = Mockery::mock(Builder::class);
     $query->shouldReceive('getModel')->andReturn($model);
     $query->shouldReceive('where')->once()->with('foos.client_id', 't-header')->andReturnSelf();
+
+    (new MkMultiTenantPlugin(['column' => 'client_id']))
+        ->beforeQuery($query, contextPluginRequest(contextPluginUser(null), 'GET'));
+
+    expect(true)->toBeTrue();
+});
+
+test('beforeQuery of a user with tenant filters by the user tenant, not the context', function () {
+    contextPluginSetTenant('t-header');
+
+    $model = new class extends Model
+    {
+        protected $table = 'foos';
+    };
+    $query = Mockery::mock(Builder::class);
+    $query->shouldReceive('getModel')->andReturn($model);
+    $query->shouldReceive('where')->once()->with('foos.client_id', 't-user')->andReturnSelf();
 
     (new MkMultiTenantPlugin(['column' => 'client_id']))
         ->beforeQuery($query, contextPluginRequest(contextPluginUser('t-user'), 'GET'));

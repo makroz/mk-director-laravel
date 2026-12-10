@@ -23,11 +23,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `fail_closed` se resuelven en otro lado). Antes nada llenaba la columna: la fila nacía sin
   tenant salvo que el código la copiara a mano. Tests:
   `tests/Feature/Tenancy/HasTenantScopeFillOnCreateTest.php`.
-- **Cambio: `MkMultiTenantPlugin` lee primero el `TenantContext`.** `resolveTenantId()` usa el
-  tenant del contexto y sólo si está vacío cae al del usuario (`getTenantId()`, después la
-  columna legacy). Sin usuario autenticado sigue sin resolver nada, así que el 401 de
-  `strict_mode`, el 401 del `beforeDelete` y la lista cerrada de columnas quedan igual. Un usuario
-  sin tenant (`getTenantId()` null) ahora opera sobre el tenant del header en vez de recibir 401.
+- **Cambio: `MkMultiTenantPlugin` usa el `TenantContext` para un usuario sin tenant.**
+  `resolveTenantId()` sigue usando el tenant del usuario (`getTenantId()`, después la columna
+  legacy). Sólo si el usuario no tiene tenant (un super-admin) usa el del contexto, o sea el
+  `X-Tenant-ID`, como ya lo deja `TenantMembershipGate`; antes recibía 401. El tenant del usuario
+  gana siempre porque el contexto es el header crudo: `TenantResolver` lo pone antes de autenticar
+  y sólo `mk.auth` lo compara con el usuario. Sin usuario autenticado sigue sin resolver nada, así
+  que el 401 de `strict_mode`, el 401 del `beforeDelete` y la lista cerrada de columnas quedan
+  igual.
   Tests: `tests/Unit/Tenancy/MkMultiTenantPluginContextTest.php`.
 
 ## [UNRELEASED] — `mk-studio:perf`: el borrado de la base temporal no depende del autovacuum
