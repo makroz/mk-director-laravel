@@ -15,29 +15,47 @@ use Symfony\Component\HttpKernel\Exception\UnauthorizedHttpException;
 
 /**
  * `MkMultiTenantPlugin` uses the user's own tenant (`getTenantId()`, then the
- * legacy column) and reads the {@see TenantContext} only for a user without one.
+ * legacy column). It takes the {@see TenantContext} tenant instead only when
+ * {@see \Mk\Director\Tenancy\TenantMembershipGate::allows()} lets the user act
+ * there: `belongsToTenant()` or the cross-tenant ability (S6b).
  *
  * The context holds the raw X-Tenant-ID header: `TenantResolver` sets it before
  * authentication and only `mk.auth` (TenantMembershipGate) checks it against the
- * user. On a route authenticated another way, trusting it first would let a user
- * of tenant A read and write tenant B. A user without tenant (a super-admin)
- * works in the header's tenant, as the gate already allows. Without an
- * authenticated user nothing resolves, so the 401s stay as they were.
+ * user. On a route authenticated another way, trusting it alone would let a
+ * user of tenant A read and write tenant B. A user without tenant and without
+ * the permission resolves nothing (strict: 401), as without a user.
  */
 uses(MkLaravelTestCase::class);
 
+// The plugin asks TenantMembershipGate (the shared rule); a real Laravel app
+// aliases the config contract it needs, the bare test container does not.
+beforeEach(fn () => app()->alias('config', \Illuminate\Contracts\Config\Repository::class));
+
 afterEach(fn () => Mockery::close());
 
-/** A user whose tenant comes from `getTenantId()` (HasTenantMembership). */
-function contextPluginUser(string|int|null $tenantId): object
+/**
+ * A user whose tenant comes from `getTenantId()` (HasTenantMembership), with
+ * its abilities and the tenants `belongsToTenant()` accepts.
+ */
+function contextPluginUser(string|int|null $tenantId, array $abilities = [], array $memberOf = []): object
 {
-    return new class($tenantId)
+    return new class($tenantId, $abilities, $memberOf)
     {
-        public function __construct(private string|int|null $tenantId) {}
+        public function __construct(private string|int|null $tenantId, private array $abilities, private array $memberOf) {}
 
         public function getTenantId(): string|int|null
         {
             return $this->tenantId;
+        }
+
+        public function belongsToTenant(string|int $tenantId): bool
+        {
+            return in_array((string) $tenantId, $this->memberOf, true);
+        }
+
+        public function getEffectiveAbilities(): array
+        {
+            return $this->abilities;
         }
     };
 }
@@ -90,12 +108,42 @@ test('beforeSave falls back to the legacy column when the context is not bound',
     expect($data['client_id'])->toBe('t-legacy');
 });
 
-test('a super-admin without tenant (getTenantId() null) gets the context tenant', function () {
+test('beforeSave of a user with tenant and the cross-tenant ability uses the context tenant', function () {
+    contextPluginSetTenant('t-header');
+    $data = ['name' => 'x'];
+
+    (new MkMultiTenantPlugin(['column' => 'client_id']))
+        ->beforeSave(contextPluginRequest(contextPluginUser('t-user', ['tenancy.any'])), $data, 'create');
+
+    expect($data['client_id'])->toBe('t-header');
+});
+
+test('beforeSave of a user with tenant that belongsToTenant() the context uses the context tenant', function () {
+    contextPluginSetTenant('t-header');
+    $data = ['name' => 'x'];
+
+    (new MkMultiTenantPlugin(['column' => 'client_id']))
+        ->beforeSave(contextPluginRequest(contextPluginUser('t-user', [], ['t-header'])), $data, 'create');
+
+    expect($data['client_id'])->toBe('t-header');
+});
+
+test('🔴 the wildcard * does not take the plugin to the context tenant', function () {
+    contextPluginSetTenant('t-header');
+    $data = ['name' => 'x'];
+
+    (new MkMultiTenantPlugin(['column' => 'client_id']))
+        ->beforeSave(contextPluginRequest(contextPluginUser('t-user', ['*'])), $data, 'create');
+
+    expect($data['client_id'])->toBe('t-user');
+});
+
+test('a super-admin without tenant (getTenantId() null) with the cross-tenant ability gets the context tenant', function () {
     contextPluginSetTenant('t-header');
     $data = ['name' => 'x'];
 
     (new MkMultiTenantPlugin(['column' => 'tenant_id']))
-        ->beforeSave(contextPluginRequest(contextPluginUser(null)), $data, 'create');
+        ->beforeSave(contextPluginRequest(contextPluginUser(null, ['tenancy.any'])), $data, 'create');
 
     expect($data['tenant_id'])->toBe('t-header');
 });
@@ -110,17 +158,17 @@ test('beforeDelete compares the row against the user tenant, not a different con
         ->toThrow(UnauthorizedHttpException::class);
 });
 
-test('beforeDelete of a user without tenant compares the row against the context tenant', function () {
+test('beforeDelete of a user without tenant and with the permission compares the row against the context tenant', function () {
     contextPluginSetTenant('t-header');
     $model = new \stdClass;
     $model->client_id = 't-other';
 
     expect(fn () => (new MkMultiTenantPlugin(['column' => 'client_id']))
-        ->beforeDelete($model, contextPluginRequest(contextPluginUser(null), 'DELETE')))
+        ->beforeDelete($model, contextPluginRequest(contextPluginUser(null, ['tenancy.any']), 'DELETE')))
         ->toThrow(UnauthorizedHttpException::class);
 });
 
-test('beforeQuery of a user without tenant filters by the context tenant', function () {
+test('beforeQuery of a user without tenant and with the permission filters by the context tenant', function () {
     contextPluginSetTenant('t-header');
 
     $model = new class extends Model
@@ -132,7 +180,7 @@ test('beforeQuery of a user without tenant filters by the context tenant', funct
     $query->shouldReceive('where')->once()->with('foos.client_id', 't-header')->andReturnSelf();
 
     (new MkMultiTenantPlugin(['column' => 'client_id']))
-        ->beforeQuery($query, contextPluginRequest(contextPluginUser(null), 'GET'));
+        ->beforeQuery($query, contextPluginRequest(contextPluginUser(null, ['tenancy.any']), 'GET'));
 
     expect(true)->toBeTrue();
 });
@@ -170,4 +218,23 @@ test('strict 401 stays: a user without tenant and an empty context', function ()
     expect(fn () => (new MkMultiTenantPlugin)
         ->beforeQuery(Mockery::mock(Builder::class), contextPluginRequest(contextPluginUser(null), 'GET')))
         ->toThrow(UnauthorizedHttpException::class);
+});
+
+test('🔴 strict 401: a user without tenant and without the permission does not get the context tenant', function () {
+    contextPluginSetTenant('t-header');
+    config(['mk_director.plugins.multitenant.strict_mode' => true]);
+
+    expect(fn () => (new MkMultiTenantPlugin)
+        ->beforeQuery(Mockery::mock(Builder::class), contextPluginRequest(contextPluginUser(null), 'GET')))
+        ->toThrow(UnauthorizedHttpException::class);
+});
+
+test('beforeSave of a user without tenant and without the permission leaves the column alone', function () {
+    contextPluginSetTenant('t-header');
+    $data = ['name' => 'x'];
+
+    (new MkMultiTenantPlugin(['column' => 'client_id']))
+        ->beforeSave(contextPluginRequest(contextPluginUser(null)), $data, 'create');
+
+    expect($data)->not->toHaveKey('client_id');
 });

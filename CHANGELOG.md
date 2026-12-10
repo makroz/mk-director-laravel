@@ -12,6 +12,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > `canMk()`**, y no avisa. El cableado correcto (`path repository` con symlink)
 > está en `docs/guides/ARRANQUE.md` del monorepo.
 
+## [UNRELEASED] — Tenancy: cruzar de tenant exige membresía o permiso explícito
+
+- **⚠️ BC — un usuario SIN tenant ya no pasa `TenantMembershipGate` con cualquier `X-Tenant-ID`.**
+  Antes, un usuario con `getTenantId()` null (por ejemplo el que crea
+  `mk:auth:create-super-admin --without-tenant`) operaba en el tenant que mandara. Ahora el gate deja
+  actuar en el tenant T del request sólo si (1) T es el tenant del usuario, (2)
+  `belongsToTenant(T)` dice que sí, o (3) el usuario tiene la ability
+  `mk_director.tenant.cross_tenant_ability` (default `tenancy.any`, env
+  `MK_TENANT_CROSS_TENANT_ABILITY`) **por nombre exacto**, por rol o grant directo. Si no, 403
+  `ERR_TENANT_MISMATCH`, con o sin tenant propio. `*` y `tenancy.*` no la cubren: con roles por
+  tenant el dueño de un tenant tiene `*` dentro de su tenant. **Migración**: a cada usuario que
+  deba navegar tenants, `php artisan mk:auth:grant <scope> <login> --abilities=tenancy.any` (o
+  `giveAbilityTo('tenancy.any')`, o la ability en un rol de la plataforma).
+- **Feature: `HasTenantMembership::belongsToTenant($tenantId)`.** Por defecto compara con el tenant
+  propio (como string; sin tenant, false). Un proyecto con usuarios en varios tenants lo
+  sobreescribe para leer su tabla de membresías, y el usuario pasa el gate en esos tenants.
+- **Cambio: `MkMultiTenantPlugin` sigue la misma regla** (`TenantMembershipGate::allows()`, pública):
+  usa el tenant del `TenantContext` sólo si el usuario puede actuar ahí; si no, el suyo. Un usuario
+  sin tenant y sin el permiso no resuelve nada (401 en `strict_mode`), como antes de la entrada de
+  abajo. Un usuario con tenant y `tenancy.any` (o miembro) ahora opera en el tenant del header.
+- Usuarios sin `HasTenantMembership`: sin cambios (LAR-05, `ERR_TENANT_MEMBERSHIP_REQUIRED`,
+  allowlist). Tests: `tests/Unit/Tenancy/TenantMembershipGateCrossTenantTest.php`,
+  `tests/Unit/Tenancy/MkMultiTenantPluginContextTest.php`,
+  `tests/Feature/Tenancy/TenantIsolationMiddlewareChainTest.php`.
+
 ## [UNRELEASED] — Tenancy: la columna del tenant se llena desde el contexto al crear
 
 - **Feature: `HasTenantScope` llena la columna del tenant al crear.** En un modelo que optó
@@ -26,7 +51,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Cambio: `MkMultiTenantPlugin` usa el `TenantContext` para un usuario sin tenant.**
   `resolveTenantId()` sigue usando el tenant del usuario (`getTenantId()`, después la columna
   legacy). Sólo si el usuario no tiene tenant (un super-admin) usa el del contexto, o sea el
-  `X-Tenant-ID`, como ya lo deja `TenantMembershipGate`; antes recibía 401. El tenant del usuario
+  `X-Tenant-ID`; antes recibía 401. (Reemplazado por la entrada de arriba: ahora exige
+  membresía o `tenancy.any`.) El tenant del usuario
   gana siempre porque el contexto es el header crudo: `TenantResolver` lo pone antes de autenticar
   y sólo `mk.auth` lo compara con el usuario. Sin usuario autenticado sigue sin resolver nada, así
   que el 401 de `strict_mode`, el 401 del `beforeDelete` y la lista cerrada de columnas quedan

@@ -65,9 +65,23 @@ final class ChainTestAdmin extends AuthUser
     {
         return 'admin';
     }
+
+    /**
+     * S6b: tenants a project's membership table would list for this admin.
+     * Empty by default, so the trait's own-tenant rule applies.
+     *
+     * @var array<int, string>
+     */
+    public static array $memberOf = [];
+
+    public function belongsToTenant(string|int $tenantId): bool
+    {
+        return in_array((string) $tenantId, static::$memberOf, true) || parent::belongsToTenant($tenantId);
+    }
 }
 
 beforeEach(function () {
+    ChainTestAdmin::$memberOf = [];
     $this->bootHttpApp(ChainTestAdmin::class);
 
     Schema::create('chain_test_admins', function ($t) {
@@ -262,4 +276,85 @@ test('tenant.enabled = false: el middleware es pass-through y el header ajeno no
 
     expect($status)->toBe(200);
     expect($body['success'] ?? null)->toBeTrue();
+});
+
+// ── S6b: crossing tenants needs membership or an explicit permission ────────
+
+/** Creates an admin (`client_id` may be null) and returns it with its token. */
+function adminConToken(?string $tenantId): array
+{
+    $admin = ChainTestAdmin::create([
+        'name' => 'Admin',
+        'email' => uniqid('admin', true).'@test.local',
+        'password' => 'irrelevante',
+        'auth_scope' => 'admin',
+        'client_id' => $tenantId,
+    ]);
+
+    return [$admin, app(TokenIssuer::class)->issueAccessToken($admin)->plainTextToken];
+}
+
+/** Grants `$ability` to the admin as a direct grant (ability_user). */
+function otorgarAbility(AuthUser $admin, string $ability): void
+{
+    $id = (string) \Illuminate\Support\Str::uuid();
+    \Illuminate\Support\Facades\DB::table('abilities')->insert(['id' => $id, 'name' => $ability]);
+    \Illuminate\Support\Facades\DB::table('ability_user')->insert([
+        'ability_id' => $id,
+        'user_id' => $admin->getKey(),
+        'chain_test_admin_id' => $admin->getKey(),
+        'user_type' => $admin->getMorphClass(),
+    ]);
+}
+
+test('🔴 S6b: an admin WITHOUT tenant and without the permission gets 403 (it passed before)', function () {
+    [, $token] = adminConToken(null);
+
+    [$status, $body] = pedirComo($this, $token, 'tenant-B');
+
+    expect($status)->toBe(403);
+    expect($body['__extraData']['code'] ?? null)->toBe('ERR_TENANT_MISMATCH');
+    expect($body)->not->toHaveKey('tenant_en_contexto');
+});
+
+test('S6b: an admin without tenant with tenancy.any works in the header tenant', function () {
+    [$admin, $token] = adminConToken(null);
+    otorgarAbility($admin, 'tenancy.any');
+
+    [$status, $body] = pedirComo($this, $token, 'tenant-B');
+
+    expect($status)->toBe(200);
+    expect($body['tenant_en_contexto'] ?? null)->toBe('tenant-B');
+});
+
+test('S6b: an admin of tenant A with tenancy.any works in tenant B', function () {
+    [$admin, $token] = adminConToken('tenant-A');
+    otorgarAbility($admin, 'tenancy.any');
+
+    [$status, $body] = pedirComo($this, $token, 'tenant-B');
+
+    expect($status)->toBe(200);
+    expect($body['tenant_en_contexto'] ?? null)->toBe('tenant-B');
+});
+
+test('🔴 S6b: the wildcard * does not cross tenants', function () {
+    [$admin, $token] = adminConToken('tenant-A');
+    otorgarAbility($admin, '*');
+
+    [$status, $body] = pedirComo($this, $token, 'tenant-B');
+
+    expect($status)->toBe(403);
+    expect($body['__extraData']['code'] ?? null)->toBe('ERR_TENANT_MISMATCH');
+});
+
+test('S6b: an admin of tenant A that belongsToTenant(B) works in tenant B, and not in C', function () {
+    ChainTestAdmin::$memberOf = ['tenant-B'];
+    [, $token] = adminConToken('tenant-A');
+
+    [$status, $body] = pedirComo($this, $token, 'tenant-B');
+    expect($status)->toBe(200);
+    expect($body['tenant_en_contexto'] ?? null)->toBe('tenant-B');
+
+    [$status] = pedirComo($this, $token, 'tenant-C');
+    expect($status)->toBe(403);
 });
