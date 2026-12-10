@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Mk\Director\Plugins\Enterprise;
 
 use Mk\Director\Contracts\MkPluginInterface;
+use Mk\Director\Tenancy\TenantContext;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpKernel\Exception\UnauthorizedHttpException;
@@ -13,8 +14,14 @@ use Symfony\Component\HttpKernel\Exception\UnauthorizedHttpException;
  * MkMultiTenantPlugin
  *
  * Garantiza que todos los CRUDS ejecutados en SmartControllers estén
- * absolutamente blindados al `tenant_id` del token JWT/Session sin
- * depender en Global Scopes nativos (que los devs pueden olvidar aplicar).
+ * absolutamente blindados al tenant activo sin depender en Global Scopes
+ * nativos (que los devs pueden olvidar aplicar).
+ *
+ * Tenant source ({@see resolveTenantId()}): the {@see TenantContext} first
+ * (the X-Tenant-ID header, already checked against the user by
+ * TenantMembershipGate), then the user's own tenant (`getTenantId()`, then
+ * the legacy column) only when the context is empty. Without an
+ * authenticated user nothing resolves (strict mode: 401).
  *
  * Security:
  *  - The tenant column is restricted to a hardcoded whitelist
@@ -206,6 +213,20 @@ class MkMultiTenantPlugin implements MkPluginInterface
         $user = $request->user();
         if (! $user) {
             return null;
+        }
+
+        // The TenantContext comes first: it holds the X-Tenant-ID header
+        // already resolved by TenantResolver and checked against this user by
+        // TenantMembershipGate (403 ERR_TENANT_MISMATCH before the controller
+        // runs). The user's own tenant is only the fallback when the context
+        // is empty. Without a user (above) nothing resolves, so the strict 401
+        // is unchanged.
+        if (app()->bound(TenantContext::class)) {
+            $contextTenantId = app(TenantContext::class)->current();
+
+            if ($contextTenantId !== null && $contextTenantId !== '') {
+                return $contextTenantId;
+            }
         }
 
         // R-PKG-024 (rc13): if the user model implements `getTenantId()`

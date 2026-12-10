@@ -12,6 +12,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > `canMk()`**, y no avisa. El cableado correcto (`path repository` con symlink)
 > está en `docs/guides/ARRANQUE.md` del monorepo.
 
+## [UNRELEASED] — Tenancy: la columna del tenant se llena desde el contexto al crear
+
+- **Feature: `HasTenantScope` llena la columna del tenant al crear.** En un modelo que optó
+  (`protected static bool $usesTenant = true`) y con `mk_director.tenant.enabled`, el evento
+  `creating` pone en `getTenantKey()` el tenant del `TenantContext` (el `X-Tenant-ID` ya resuelto
+  por `TenantResolver` y validado contra el usuario por `TenantMembershipGate`, o el de un
+  `TenantContext::run()` en un job o comando). Sólo si la columna vino vacía (`null` o `''`): un
+  valor explícito nunca se pisa. Sin tenant en el contexto no hace nada (el `strict` y el
+  `fail_closed` se resuelven en otro lado). Antes nada llenaba la columna: la fila nacía sin
+  tenant salvo que el código la copiara a mano. Tests:
+  `tests/Feature/Tenancy/HasTenantScopeFillOnCreateTest.php`.
+- **Cambio: `MkMultiTenantPlugin` lee primero el `TenantContext`.** `resolveTenantId()` usa el
+  tenant del contexto y sólo si está vacío cae al del usuario (`getTenantId()`, después la
+  columna legacy). Sin usuario autenticado sigue sin resolver nada, así que el 401 de
+  `strict_mode`, el 401 del `beforeDelete` y la lista cerrada de columnas quedan igual. Un usuario
+  sin tenant (`getTenantId()` null) ahora opera sobre el tenant del header en vez de recibir 401.
+  Tests: `tests/Unit/Tenancy/MkMultiTenantPluginContextTest.php`.
+
 ## [UNRELEASED] — `mk-studio:perf`: el borrado de la base temporal no depende del autovacuum
 
 - **Fix: `mk-studio:perf` fallaba de forma intermitente en PostgreSQL con un rol que no es
