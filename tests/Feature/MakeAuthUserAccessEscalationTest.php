@@ -340,6 +340,37 @@ test('rol: el CRUD no escribe `is_fixed`, ni en el alta ni en la edición', func
 });
 
 /**
+ * 🔴 The role's `guard` came from the body. Measured by QA on a pilot: with only
+ * `admin.roles.create` and `admin.roles.update`, `POST /roles {"guard":"customer"}`
+ * was a 201 with that guard, and the role then took `customer.*` abilities the
+ * actor did not hold, because `AccessGrantGuard` reads a role of another scope as
+ * a managed resource whose own names the route already gated. Without `guard`
+ * the role was left with the column default (`web`), which is no scope at all.
+ */
+test('rol: el `guard` del alta es el del scope, mande lo que mande el body — también en lote', function () {
+    bootGeneratedCrew($this);
+    $manager = crewUser('encargado', ['crew.roles.update']);
+
+    expect(crewRoleController()->store(crewPut(['name' => 'ajeno', 'guard' => 'customer'], $manager, 'POST'))->getStatusCode())->toBe(201);
+    expect(crewRoleController()->store(crewPut(['name' => 'sin-guard'], $manager, 'POST'))->getStatusCode())->toBe(201);
+    expect(crewRoleController()->store(crewPut([['name' => 'lote-a', 'guard' => 'platform'], ['name' => 'lote-b']], $manager, 'POST'))->getStatusCode())->toBe(201);
+
+    expect(Role::query()->whereIn('name', ['ajeno', 'sin-guard', 'lote-a', 'lote-b'])->pluck('guard', 'name')->all())
+        ->toEqualCanonicalizing(['ajeno' => 'crew', 'sin-guard' => 'crew', 'lote-a' => 'crew', 'lote-b' => 'crew'])
+        ->toHaveCount(4);
+});
+
+test('rol: editar no cambia el `guard`; el resto del body sí se escribe (contraprueba)', function () {
+    bootGeneratedCrew($this);
+    $manager = crewUser('encargado', ['crew.roles.update']);
+    $waiter = crewRole('mesero', []);
+
+    expect(crewRoleController()->update(crewPut(['name' => 'mozo', 'guard' => 'customer'], $manager), (string) $waiter->getKey())->getStatusCode())->toBe(200);
+
+    expect($waiter->fresh()->only(['name', 'guard']))->toBe(['name' => 'mozo', 'guard' => 'crew']);
+});
+
+/**
  * 🔴 Las abilities eran la tercera puerta al mismo acceso.
  *
  * Roles y grants apuntan a la ability por id: renombrarla es cambiarles el
