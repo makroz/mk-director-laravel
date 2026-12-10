@@ -16,6 +16,7 @@ use Mk\Director\Auth\Pivots\MkPivot;
 use Mk\Director\Auth\Pivots\MkRoleUserPivot;
 use Mk\Director\Auth\Support\MorphPivot;
 use Mk\Director\Database\Eloquent\Relations\MkBelongsToMany;
+use Mk\Director\Tenancy\TenantContext;
 use Mk\Director\Tests\Concerns\BootsHttpApp;
 use Mk\Director\Tests\MkLaravelTestCase;
 
@@ -386,7 +387,7 @@ test('el rechazo se renderiza como 403 con el sobre del paquete y el código esp
 /** Sets the tenant the request is acting in. */
 function guardActingTenant(string $tenantId): void
 {
-    app(\Mk\Director\Tenancy\TenantContext::class)->set($tenantId);
+    app(TenantContext::class)->set($tenantId);
 }
 
 test('🔴 S6b: an owner with `*` cannot grant tenancy.any directly', function () {
@@ -397,6 +398,24 @@ test('🔴 S6b: an owner with `*` cannot grant tenancy.any directly', function (
 
     expect(guardDenial(fn () => app(AccessGrantGuard::class)->assertCanChangeAccess($owner, $staff, null, ['tenancy.any'])))
         ->toBe(AccessGrantGuard::ERR_ACCESS_NOT_HELD);
+});
+
+test('🔴 S6b: a case or spacing variant of tenancy.any is the same name for the grant check', function () {
+    // A case-insensitive collation (MariaDB/MySQL `utf8mb4_unicode_ci`) resolves
+    // `TENANCY.ANY` to the `tenancy.any` row when the grant is stored.
+    bootGuardWorld($this);
+    guardRole('super-admin', 'admin', ['*']);
+    $cashier = guardRole('cajero', 'admin', ['admin.orders.view']);
+    $owner = guardUser(GuardAdmin::class, 'dueño', [], ['super-admin']);
+    $staff = guardUser(GuardAdmin::class, 'mozo');
+    $guard = app(AccessGrantGuard::class);
+
+    foreach (['TENANCY.ANY', 'Tenancy.Any', ' tenancy.any '] as $variant) {
+        expect(guardDenial(fn () => $guard->assertCanChangeAccess($owner, $staff, null, [$variant])))
+            ->toBe(AccessGrantGuard::ERR_ACCESS_NOT_HELD);
+        expect(guardDenial(fn () => $guard->assertCanChangeRole($owner, $cashier, ['admin.orders.view', $variant])))
+            ->toBe(AccessGrantGuard::ERR_ACCESS_NOT_HELD);
+    }
 });
 
 test('S6b: whoever holds tenancy.any by exact name grants it, with no tenant in context', function () {

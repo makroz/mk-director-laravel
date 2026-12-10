@@ -340,7 +340,7 @@ class AccessGrantGuard
     {
         $ability = TenantMembershipGate::crossTenantAbility();
 
-        if ($ability === null || ! $actor instanceof AuthUser || ! in_array($ability, $names, true)) {
+        if ($ability === null || ! $actor instanceof AuthUser || ! $this->namesCrossTenantAbility($ability, $names)) {
             return;
         }
 
@@ -354,6 +354,30 @@ class AccessGrantGuard
         if (! TenantMembershipGate::holdsCrossTenantAbility($actor)) {
             throw new AccessGrantDeniedException("No puede conceder ni quitar un acceso que no tiene: {$ability}.", self::ERR_ACCESS_NOT_HELD);
         }
+    }
+
+    /**
+     * Is any of `$names` the cross-tenant ability? Compared the way the
+     * database will resolve it when the grant is stored: trimmed and without
+     * case, and through the `abilities` table, because a case- and
+     * accent-insensitive collation (MariaDB/MySQL `utf8mb4_unicode_ci`) maps
+     * `TENANCY.ANY` or `tenancy.ány` onto the `tenancy.any` row.
+     *
+     * @param  array<int, string>  $names
+     */
+    private function namesCrossTenantAbility(string $ability, array $names): bool
+    {
+        $folded = mb_strtolower(trim($ability));
+
+        foreach ($names as $name) {
+            if (is_string($name) && mb_strtolower(trim($name)) === $folded) {
+                return true;
+            }
+        }
+
+        $names = array_values(array_filter($names, 'is_string'));
+
+        return $names !== [] && in_array($ability, Ability::query()->whereIn('name', $names)->pluck('name')->all(), true);
     }
 
     /**
