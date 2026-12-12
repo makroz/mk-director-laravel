@@ -7,6 +7,7 @@ namespace Mk\Director\Traits;
 use Carbon\Carbon;
 use Illuminate\Contracts\Pagination\CursorPaginator;
 use Illuminate\Contracts\Pagination\Paginator;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\QueryException;
@@ -209,7 +210,7 @@ trait CRUDSmart
                 return app()->make($serviceClass);
             }
 
-            throw new \LogicException(sprintf(
+            throw new LogicException(sprintf(
                 'El `service` declarado en $mkConfig de %s no existe: `%s`. '
                 .'Si el FQCN parece del namespace del controller, falta el `use` '
                 .'de la clase del Service — PHP resuelve `Foo::class` contra el '
@@ -714,7 +715,7 @@ trait CRUDSmart
             // el query. Quien filtra acá devuelve un Builder y `ListManager`
             // revienta con un TypeError que no nombra el gancho ni la salida.
             if (! $model instanceof Model) {
-                throw new \LogicException(sprintf(
+                throw new LogicException(sprintf(
                     '%s::beforeList() devolvió %s: ese gancho recibe y devuelve una '
                     .'instancia del modelo, no el query. Para filtrar el listado usá '
                     .'beforeSearch(), que recibe el builder ya armado.',
@@ -742,6 +743,7 @@ trait CRUDSmart
 
         // Plugin Hook: beforeQuery
         $this->getPluginManager()->fireBeforeQuery($query, $request);
+        $this->constrainQuery($query, $request);
 
         // `?cols=` armó el SELECT antes de todos los `with`: sin esto, la FK
         // o el PK que necesita cada relación no viajan y llegan vacías.
@@ -904,6 +906,7 @@ trait CRUDSmart
 
         // Plugin Hook: beforeQuery
         $this->getPluginManager()->fireBeforeQuery($query, $request);
+        $this->constrainQuery($query, $request);
 
         // Apply dynamic includes/counts if any
         $listFeatures = $this->getListFeatures();
@@ -1157,8 +1160,26 @@ trait CRUDSmart
         // like MkMultiTenantPlugin can scope the lookup (LAR-01 IDOR fix).
         $this->getPluginManager()->fireBeforeQuery($query, $request);
 
+        if ($ownModel) {
+            $this->constrainQuery($query, $request);
+        }
+
         return $query->findOrFail($id);
     }
+
+    /**
+     * Las filas del modelo que ESTE controller administra. No hace nada por
+     * defecto; un controller lo sobreescribe cuando su tabla es compartida y
+     * sólo una parte es suya (los roles de un scope, en la tabla `roles`).
+     *
+     * Corre en el listado, en `show()` y en `findScopedOrFail()` —el lookup de
+     * `update()` y `destroy()`—, después de los `beforeQuery` de los plugins:
+     * una fila que queda afuera no se lista y da 404, igual que la de otro
+     * tenant. No corre cuando `findScopedOrFail()` carga OTRO modelo.
+     *
+     * @param  Builder<Model>  $query
+     */
+    protected function constrainQuery($query, Request $request): void {}
 
     /**
      * PUT/PATCH /resource/{id} - Actualizar

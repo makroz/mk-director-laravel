@@ -14,6 +14,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [UNRELEASED] — Auth: el `guard` de un rol no se toma del body
 
+- **Fix (seguridad): el `RoleController` generado sólo ve los roles de los scopes que declara.** La
+  tabla `roles` es de todos los scopes y el CRUD la leía entera: con `{scope}.roles.update`, el rol
+  de cualquier otro scope se listaba y se alcanzaba por id, y aceptaba abilities de ese scope que el
+  actor no tenía. Ahora el controller tiene `$roleGuards` (por defecto, sólo su scope): el rol de un
+  scope que no está ahí no se lista y da 404 al verlo, editarlo, sincronizarlo o borrarlo, ni con
+  `*`; y en el alta el `guard` del body sólo vale si está en esa lista (si no, es el scope del
+  controller). `mk:make:auth-user <Scope> --managed-by=<Manager>` suma el scope a `$roleGuards` del
+  `RoleController` del manager, o avisa el paso manual si ese controller es anterior. **⚠️ Un
+  controller ya generado no se regenera**: copiá `$roleGuards`, `constrainQuery()` e
+  `inputParaEscritura()` del stub, y poné en la lista los scopes que ese controller administra.
+- **Feature: `CRUDSmart::constrainQuery($query, $request)`.** Gancho del controller, vacío por
+  defecto, para limitar las filas que administra cuando su tabla es compartida. Corre en el
+  listado, en `show()` y en `findScopedOrFail()` (el lookup de `update()` y `destroy()`), después de
+  los `beforeQuery` de los plugins; no corre cuando `findScopedOrFail()` carga otro modelo.
 - **Fix (seguridad): el `RoleController` que genera `mk:make:auth-user` pone él el `guard` del rol.**
   En el alta es el scope del controller, mande lo que mande el body (también en un alta en lote), y
   la edición no lo cambia. Antes `guard` era un campo más del `$fillable`: con sólo

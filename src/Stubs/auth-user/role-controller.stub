@@ -27,8 +27,9 @@ use Mk\Director\Controllers\SmartController;
  * más acceso, y sólo se agrega o se quita lo que el actor tiene. Si
  * sobreescribís `update()`, `destroy()` o `syncAbilities()`, conservá la llamada.
  *
- * El `guard` del rol es el scope `{{moduleNameLower}}`: no se toma del body, ni en
- * el alta ni en la edición (ver `inputParaEscritura()`).
+ * El controller sólo ve y crea roles de los scopes de `$roleGuards` (el suyo y
+ * los que administra): el de otro scope da 404, y el `guard` del body sólo vale
+ * en el alta y si está en esa lista (ver `inputParaEscritura()` y `constrainQuery()`).
  *
  * El rol se carga con `findScopedOrFail()`, el mismo lookup del CRUD: con un
  * plugin de tenant, el rol de otro tenant da 404 antes de la guarda. Con un
@@ -57,6 +58,20 @@ class RoleController extends SmartController
             'remember_state' => true,
         ],
     ];
+
+    /**
+     * Los scopes cuyos roles administra este controller: el suyo y los que
+     * tenga a cargo (`mk:make:auth-user <Scope> --managed-by={{ModuleName}}`
+     * agrega el suyo acá). Sólo esos roles se listan, se alcanzan por id y se
+     * crean; el de cualquier otro scope da 404.
+     *
+     * 🔴 Agregar un scope es darle a quien tenga `{{moduleNameLower}}.roles.update`
+     * las abilities PROPIAS de ese scope sobre sus roles: `AccessGrantGuard` no
+     * le exige tenerlas (ver `assertCanChangeRole()`).
+     *
+     * @var array<int, string>
+     */
+    protected array $roleGuards = ['{{moduleNameLower}}'];
 
     public function __construct()
     {
@@ -98,17 +113,16 @@ class RoleController extends SmartController
     }
 
     /**
-     * 🔴 El `guard` del rol lo pone este controller, nunca el body: en el alta
-     * es el scope `{{moduleNameLower}}`, y la edición no lo cambia.
+     * 🔴 El `guard` del rol lo decide este controller, no el body: en el alta
+     * es el del body sólo si está en `$roleGuards`, y si no (o si no viene) es
+     * el scope `{{moduleNameLower}}`. La edición no lo cambia.
      *
-     * Con el `guard` del body, quien tenía sólo `{{moduleNameLower}}.roles.create`
-     * creaba un rol de OTRO scope y después le cargaba abilities de ese scope sin
-     * tenerlas: `AccessGrantGuard` lee un rol de otro scope como un recurso
-     * administrado, cuyos nombres propios ya frenó la ruta. Y sin `guard`, el rol
-     * quedaba con el default de la columna (`web`), que no es ningún scope.
-     *
-     * Si este controller administra roles de otros scopes, validá acá el
-     * `guard` contra la lista de los que administra, en vez de sacar la regla.
+     * Con el `guard` del body sin control, quien tenía sólo
+     * `{{moduleNameLower}}.roles.create` creaba un rol de CUALQUIER scope y después
+     * le cargaba abilities de ese scope sin tenerlas: `AccessGrantGuard` lee un
+     * rol de otro scope como un recurso administrado, cuyos nombres propios ya
+     * frenó la ruta. Y sin `guard`, el rol quedaba con el default de la columna
+     * (`web`), que no es ningún scope.
      *
      * @return array<string, mixed>
      */
@@ -117,10 +131,23 @@ class RoleController extends SmartController
         $input = parent::inputParaEscritura($request);
 
         $conGuardDelScope = fn (array $row): array => $request->isMethod('POST')
-            ? ['guard' => '{{moduleNameLower}}'] + $row
+            ? ['guard' => in_array($row['guard'] ?? null, $this->roleGuards, true) ? $row['guard'] : '{{moduleNameLower}}'] + $row
             : array_diff_key($row, ['guard' => true]);
 
         return $this->isBulkPayload($input) ? array_map($conGuardDelScope, $input) : $conGuardDelScope($input);
+    }
+
+    /**
+     * 🔴 Este controller sólo ve los roles de los scopes de `$roleGuards`. La
+     * tabla `roles` es de todos los scopes: sin esto, el rol de CUALQUIER scope
+     * se listaba y se alcanzaba por id, y `AccessGrantGuard` dejaba pasar las
+     * abilities de ese scope (lo lee como un recurso administrado, que ya frenó
+     * la ruta). El de un scope que no está en la lista no se lista y da 404 al
+     * verlo, editarlo, sincronizarlo o borrarlo.
+     */
+    protected function constrainQuery($query, Request $request): void
+    {
+        $query->whereIn('guard', $this->roleGuards);
     }
 
     /**
