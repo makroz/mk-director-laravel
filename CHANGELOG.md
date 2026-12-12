@@ -12,6 +12,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > `canMk()`**, y no avisa. El cableado correcto (`path repository` con symlink)
 > está en `docs/guides/ARRANQUE.md` del monorepo.
 
+## [UNRELEASED] — Auth: el `guard` de un rol no se toma del body
+
+- **Fix (seguridad): el `RoleController` que genera `mk:make:auth-user` pone él el `guard` del rol.**
+  En el alta es el scope del controller, mande lo que mande el body (también en un alta en lote), y
+  la edición no lo cambia. Antes `guard` era un campo más del `$fillable`: con sólo
+  `{scope}.roles.create`, `POST /roles {"guard":"customer"}` creaba un rol de otro scope, y ese rol
+  aceptaba abilities de ese scope que el actor no tenía, porque `AccessGrantGuard` lee un rol de otro
+  scope como un recurso administrado. Sin `guard`, el rol quedaba con el default de la columna
+  (`web`), que no es ningún scope. **⚠️ Un controller ya generado no se regenera**: copiá
+  `inputParaEscritura()` de `auth-user/role-controller.stub` a `Http/Controllers/RoleController.php`
+  de cada scope. Si ese controller administra roles de varios scopes, validá el `guard` contra la
+  lista de los que administra (`in:admin,member`) en el alta y en la edición.
+  Los roles ya creados con un `guard` ajeno o con `web` siguen en la base con sus abilities, y la
+  edición ya no los corrige: revisalos con
+  `SELECT id, name, guard FROM roles WHERE guard NOT IN (<scopes del proyecto>)`.
+
 ## [UNRELEASED] — Tenancy: cruzar de tenant exige membresía o permiso explícito
 
 - **⚠️ BC — un usuario SIN tenant ya no pasa `TenantMembershipGate` con cualquier `X-Tenant-ID`.**

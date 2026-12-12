@@ -27,6 +27,9 @@ use Mk\Director\Controllers\SmartController;
  * más acceso, y sólo se agrega o se quita lo que el actor tiene. Si
  * sobreescribís `update()`, `destroy()` o `syncAbilities()`, conservá la llamada.
  *
+ * El `guard` del rol es el scope `{{moduleNameLower}}`: no se toma del body, ni en
+ * el alta ni en la edición (ver `inputParaEscritura()`).
+ *
  * El rol se carga con `findScopedOrFail()`, el mismo lookup del CRUD: con un
  * plugin de tenant, el rol de otro tenant da 404 antes de la guarda. Con un
  * `Role::findOrFail()` pelado daba 403 (y el sync lo escribía).
@@ -95,7 +98,33 @@ class RoleController extends SmartController
     }
 
     /**
-     * Editar un rol (su `guard`, por ejemplo) ya es tocar el acceso de quienes lo tienen.
+     * 🔴 El `guard` del rol lo pone este controller, nunca el body: en el alta
+     * es el scope `{{moduleNameLower}}`, y la edición no lo cambia.
+     *
+     * Con el `guard` del body, quien tenía sólo `{{moduleNameLower}}.roles.create`
+     * creaba un rol de OTRO scope y después le cargaba abilities de ese scope sin
+     * tenerlas: `AccessGrantGuard` lee un rol de otro scope como un recurso
+     * administrado, cuyos nombres propios ya frenó la ruta. Y sin `guard`, el rol
+     * quedaba con el default de la columna (`web`), que no es ningún scope.
+     *
+     * Si este controller administra roles de otros scopes, validá acá el
+     * `guard` contra la lista de los que administra, en vez de sacar la regla.
+     *
+     * @return array<string, mixed>
+     */
+    protected function inputParaEscritura(Request $request): array
+    {
+        $input = parent::inputParaEscritura($request);
+
+        $conGuardDelScope = fn (array $row): array => $request->isMethod('POST')
+            ? ['guard' => '{{moduleNameLower}}'] + $row
+            : array_diff_key($row, ['guard' => true]);
+
+        return $this->isBulkPayload($input) ? array_map($conGuardDelScope, $input) : $conGuardDelScope($input);
+    }
+
+    /**
+     * Editar un rol (su nombre, por ejemplo) ya es tocar el acceso de quienes lo tienen.
      */
     public function update(Request $request, string|int $id)
     {
