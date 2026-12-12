@@ -5,7 +5,13 @@ declare(strict_types=1);
 namespace Mk\Director\Plugins;
 
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
+use Illuminate\Http\Resources\Json\JsonResource;
+use Illuminate\Http\Resources\Json\ResourceCollection;
+use Illuminate\Pagination\AbstractCursorPaginator;
+use Illuminate\Pagination\AbstractPaginator;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Storage;
 use Mk\Director\Contracts\MkPluginInterface;
 use Mk\Director\Managers\PluginManager;
@@ -131,6 +137,13 @@ class FileStoragePlugin implements MkPluginInterface
                         $this->pendingDeletions[] = [$disk, $previousPath];
                     }
                 }
+            } elseif ($mode === 'update' && $this->isAutoUrlEcho($data[$columnName] ?? null, $columnName)) {
+                // `auto_url` responde la URL en esta misma columna. Un front
+                // que reenvía el registro entero la devuelve como texto, y
+                // guardarla pisaría la ruta (en un disk privado, con una URL
+                // firmada que vence). Sin la key, el update deja la columna
+                // como está.
+                unset($data[$columnName]);
             }
         }
     }
@@ -153,6 +166,20 @@ class FileStoragePlugin implements MkPluginInterface
         $previous = data_get($model, $columnName);
 
         return is_string($previous) && $previous !== '' ? $previous : null;
+    }
+
+    /**
+     * ¿`$value` es la URL que `auto_url` respondió, devuelta como texto?
+     *
+     * Sólo cuando lo guardado es una ruta relativa: una columna vacía o que ya
+     * guardaba una URL no tiene ruta que proteger, y ahí el texto se respeta.
+     */
+    protected function isAutoUrlEcho(mixed $value, string $columnName): bool
+    {
+        $isUrl = fn (mixed $v): bool => is_string($v) && preg_match('#^https?://#i', $v) === 1;
+        $stored = $this->resolvePreviousPath($columnName);
+
+        return $isUrl($value) && $stored !== null && ! $isUrl($stored);
     }
 
     /**
@@ -203,10 +230,77 @@ class FileStoragePlugin implements MkPluginInterface
     }
 
     /**
-     * Helper to recursively look for fields and convert paths to URLs.
+     * Convierte a URL las columnas de archivo de `$data`, sea cual sea su forma.
+     *
+     * `CRUDSmart` no entrega un array: entrega el paginador crudo (index), un
+     * Resource (show, store, update), una colección de Resources (alta masiva)
+     * o el modelo pelado cuando el módulo no tiene Resource. `foreach` sobre un
+     * modelo Eloquent no llega a sus atributos, así que con sólo el recorrido
+     * de arrays la conversión no hacía nada y la respuesta salía con la ruta
+     * cruda, sin error.
+     *
+     * 🔴 Nunca se escribe sobre el modelo original: se responde con una COPIA.
+     * El controller lo sigue usando después del hook (header de versión) y el
+     * listado puede venir del cache; un modelo con la URL en la columna es un
+     * `save()` de distancia de persistirla. Los accessors del proyecto que
+     * arman su `*_url` desde la columna siguen andando porque
+     * `MkStorage::url()` devuelve tal cual lo que ya es una URL.
      */
     protected function convertPathsToUrls(&$data, array $fields, string $disk): void
     {
+        if ($data instanceof Model) {
+            $urls = [];
+
+            foreach ($fields as $column) {
+                $path = $data->getAttributes()[$column] ?? null;
+
+                if (is_string($path) && $path !== '') {
+                    $urls[$column] = app(MkStorage::class)->url($disk, $path);
+                }
+            }
+
+            if ($urls !== []) {
+                $copy = clone $data;
+                $copy->setRawAttributes($urls + $data->getAttributes());
+                $data = $copy;
+            }
+
+            return;
+        }
+
+        // Antes que `JsonResource`: una colección de Resources también lo es.
+        if ($data instanceof ResourceCollection) {
+            foreach ($data->collection as $resource) {
+                $this->convertPathsToUrls($resource, $fields, $disk);
+            }
+
+            return;
+        }
+
+        if ($data instanceof JsonResource) {
+            $this->convertPathsToUrls($data->resource, $fields, $disk);
+
+            return;
+        }
+
+        if ($data instanceof AbstractPaginator || $data instanceof AbstractCursorPaginator) {
+            $rows = $data->getCollection();
+            $this->convertPathsToUrls($rows, $fields, $disk);
+            $data = (clone $data)->setCollection($rows);
+
+            return;
+        }
+
+        if ($data instanceof Collection) {
+            $data = $data->map(function ($row) use ($fields, $disk) {
+                $this->convertPathsToUrls($row, $fields, $disk);
+
+                return $row;
+            });
+
+            return;
+        }
+
         if (is_array($data) || is_object($data)) {
             foreach ($data as $key => &$value) {
                 if (in_array($key, $fields) && is_string($value) && ! empty($value)) {

@@ -12,6 +12,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > `canMk()`**, y no avisa. El cableado correcto (`path repository` con symlink)
 > está en `docs/guides/ARRANQUE.md` del monorepo.
 
+## [UNRELEASED] — `file_storage.auto_url` convierte de verdad en un CRUD
+
+### Fixed
+
+- **`FileStoragePlugin` no convertía nada en un CRUD.** `auto_url` recorría la respuesta con `foreach`, y `CRUDSmart`
+  no le entrega un array: le entrega el paginador crudo (index), un Resource (show, store, update), una colección de
+  Resources (alta masiva) o el modelo. `foreach` sobre un modelo Eloquent no llega a sus atributos: los cuatro
+  endpoints respondían la ruta relativa guardada, con `auto_url: true` o sin la key (el default es `true`), sin error.
+  Ahora la columna sale como URL (firmada en un disk privado) en todas esas formas. Se responde con una copia: el
+  modelo que el controller sigue usando conserva la ruta.
+
+### ⚠️ Cambia lo que reciben los frentes
+
+- Todo controller con `plugins_config.file_storage` y sin `'auto_url' => false` pasa a responder **la URL** en la
+  columna del archivo (`avatar`, `photo`, `path`…) donde antes respondía la ruta relativa. Un front que armaba la URL
+  a mano a partir de esa ruta tiene que dejar de hacerlo, o el controller tiene que declarar `'auto_url' => false`.
+- Los accessors `*_url` que pasan por `MkStorage::url()` no cambian: devuelve tal cual lo que ya es una URL. Uno que
+  llame a `Storage::disk()->url($this->columna)` dentro de un Resource arma una URL doble: pasarlo a `MkStorage::url()`.
+- En un `update`, si el cliente devuelve como texto la URL que recibió en esa columna, se ignora y la ruta guardada
+  queda como está. Sólo cuando lo guardado es una ruta relativa: una columna vacía o que ya guardaba una URL acepta el
+  texto como antes.
+
 ## [UNRELEASED] — Login: un correo inexistente ya no tarda el doble
 
 - **Fix (seguridad): el login delataba por el reloj qué correos tienen cuenta.** Un correo
