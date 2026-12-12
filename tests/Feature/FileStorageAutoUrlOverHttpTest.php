@@ -1,0 +1,141 @@
+<?php
+
+declare(strict_types=1);
+
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Http\Resources\Json\JsonResource;
+use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\Schema;
+use Mk\Director\Controllers\SmartController;
+use Mk\Director\Plugins\FileStoragePlugin;
+use Mk\Director\Tests\Concerns\BootsHttpApp;
+use Mk\Director\Tests\MkLaravelTestCase;
+
+/**
+ * `file_storage.auto_url` through a real CRUD, over HTTP.
+ *
+ * The plugin's own tests hand it an array. The CRUD never does: it hands the raw
+ * paginator (index), a Resource or the bare model (show, store, update). For months
+ * the conversion walked those with `foreach`, found nothing, and every endpoint
+ * answered the stored relative path with `auto_url: true`, without an error.
+ */
+uses(MkLaravelTestCase::class, BootsHttpApp::class);
+
+class AutoUrlStaff extends Model
+{
+    protected $table = 'auto_url_staff';
+
+    protected $fillable = ['name', 'photo'];
+}
+
+class AutoUrlStaffResource extends JsonResource
+{
+    public function toArray($request): array
+    {
+        return ['id' => $this->id, 'name' => $this->name, 'photo' => $this->photo];
+    }
+}
+
+class AutoUrlStaffBare extends SmartController
+{
+    protected array $mkConfig = [
+        'model' => AutoUrlStaff::class,
+        'searchable' => ['name'],
+        'features' => ['auto_cache' => false],
+        'plugins' => [FileStoragePlugin::class],
+        'plugins_config' => ['file_storage' => ['fields' => ['photo'], 'disk' => 'public', 'auto_url' => true]],
+    ];
+}
+
+class AutoUrlStaffWithResource extends SmartController
+{
+    protected array $mkConfig = [
+        'model' => AutoUrlStaff::class,
+        'resource' => AutoUrlStaffResource::class,
+        'searchable' => ['name'],
+        'features' => ['auto_cache' => false],
+        'plugins' => [FileStoragePlugin::class],
+        'plugins_config' => ['file_storage' => ['fields' => ['photo'], 'disk' => 'public', 'auto_url' => true]],
+    ];
+}
+
+class AutoUrlStaffOff extends SmartController
+{
+    protected array $mkConfig = [
+        'model' => AutoUrlStaff::class,
+        'searchable' => ['name'],
+        'features' => ['auto_cache' => false],
+        'plugins' => [FileStoragePlugin::class],
+        'plugins_config' => ['file_storage' => ['fields' => ['photo'], 'disk' => 'public', 'auto_url' => false]],
+    ];
+}
+
+const AUTO_URL_STAFF_URL = 'http://files.test/storage/staff/a.jpg';
+
+beforeEach(function () {
+    $this->bootHttpApp(AutoUrlStaff::class, ['tenant' => ['enabled' => false]]);
+
+    config(['filesystems.disks.public' => [
+        'driver' => 'local',
+        'root' => sys_get_temp_dir(),
+        'url' => 'http://files.test/storage',
+        'visibility' => 'public',
+    ]]);
+
+    Schema::create('auto_url_staff', function ($t) {
+        $t->increments('id');
+        $t->string('name');
+        $t->string('photo')->nullable();
+        $t->timestamps();
+    });
+
+    Route::middleware(['api'])->group(function () {
+        foreach ([
+            'bare' => AutoUrlStaffBare::class,
+            'resource' => AutoUrlStaffWithResource::class,
+            'off' => AutoUrlStaffOff::class,
+        ] as $prefix => $controller) {
+            Route::get("api/staff-{$prefix}", [$controller, 'index']);
+            Route::get("api/staff-{$prefix}/{id}", [$controller, 'show']);
+            Route::post("api/staff-{$prefix}", [$controller, 'store']);
+            Route::patch("api/staff-{$prefix}/{id}", [$controller, 'update']);
+        }
+    });
+
+    AutoUrlStaff::query()->create(['name' => 'With photo', 'photo' => 'staff/a.jpg']);
+    AutoUrlStaff::query()->create(['name' => 'No photo', 'photo' => null]);
+});
+
+afterEach(fn () => $this->tearDownHttpApp());
+
+/** The decoded JSON body, or the value at `$key` inside it. */
+function autoUrlBody(object $response, ?string $key = null): mixed
+{
+    return data_get(json_decode($response->getContent(), true), $key);
+}
+
+test('auto_url answers the file URL on index, show, store and update', function (string $prefix) {
+    $index = autoUrlBody($this->httpGet("api/staff-{$prefix}"));
+    $photos = collect($index['data'])->pluck('photo', 'name')->all();
+    expect($photos['With photo'])->toBe(AUTO_URL_STAFF_URL)
+        ->and($photos['No photo'])->toBeNull()
+        ->and($index['__extraData']['pagination']['total'])->toBe(2);
+
+    expect(autoUrlBody($this->httpGet("api/staff-{$prefix}/1"), 'data.photo'))->toBe(AUTO_URL_STAFF_URL);
+
+    $stored = $this->httpPost("api/staff-{$prefix}", ['name' => 'New', 'photo' => 'staff/a.jpg']);
+    expect(autoUrlBody($stored, 'data.photo'))->toBe(AUTO_URL_STAFF_URL);
+
+    // The front sends the whole record back, the URL it received included.
+    $updated = $this->httpSendPatch("api/staff-{$prefix}/1", ['name' => 'Renamed', 'photo' => AUTO_URL_STAFF_URL]);
+    expect(autoUrlBody($updated, 'data.photo'))->toBe(AUTO_URL_STAFF_URL)
+        ->and(autoUrlBody($updated, 'data.name'))->toBe('Renamed');
+
+    // The column keeps the relative path: only the answer carries the URL.
+    expect(AutoUrlStaff::query()->pluck('photo')->all())->toBe(['staff/a.jpg', null, 'staff/a.jpg']);
+})->with(['bare', 'resource']);
+
+test('auto_url off answers the stored path', function () {
+    expect(collect(autoUrlBody($this->httpGet('api/staff-off'), 'data'))->pluck('photo', 'id')->all()[1])->toBe('staff/a.jpg')
+        ->and(autoUrlBody($this->httpGet('api/staff-off/1'), 'data.photo'))->toBe('staff/a.jpg');
+});
