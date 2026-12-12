@@ -67,6 +67,29 @@ trait HasTenantMembership
     }
 
     /**
+     * Is this user a member of `$tenantId`? {@see \Mk\Director\Tenancy\TenantMembershipGate}
+     * lets the user act in another tenant than its own when this says yes.
+     *
+     * Default: only its own tenant (string comparison, so `7` and `'7'` match);
+     * a user without tenant belongs to none. A project whose users work in
+     * several tenants overrides it to read its own membership table, e.g.
+     *
+     *     public function belongsToTenant(string|int $tenantId): bool
+     *     {
+     *         return $this->memberships()->where('tenant_id', $tenantId)->exists();
+     *     }
+     *
+     * A super-admin that browses every tenant does not go here: it holds the
+     * cross-tenant ability (`mk_director.tenant.cross_tenant_ability`).
+     */
+    public function belongsToTenant(string|int $tenantId): bool
+    {
+        $own = $this->getTenantId();
+
+        return $own !== null && (string) $own === (string) $tenantId;
+    }
+
+    /**
      * Name of the column on this model that holds the tenant id.
      *
      * Override in the model to use a non-default column. Default

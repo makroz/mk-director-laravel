@@ -22,6 +22,95 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   sin calcular nada: los dos casos pagan un solo `check`. Mismo contrato HTTP. Un driver propio
   sigue usando `make`.
 
+## [UNRELEASED] — Auth: el `guard` de un rol no se toma del body
+
+- **Fix (seguridad): el `RoleController` generado sólo ve los roles de los scopes que declara.** La
+  tabla `roles` es de todos los scopes y el CRUD la leía entera: con `{scope}.roles.update`, el rol
+  de cualquier otro scope se listaba y se alcanzaba por id, y aceptaba abilities de ese scope que el
+  actor no tenía. Ahora el controller tiene `$roleGuards` (por defecto, sólo su scope): el rol de un
+  scope que no está ahí no se lista y da 404 al verlo, editarlo, sincronizarlo o borrarlo, ni con
+  `*`; y en el alta el `guard` del body sólo vale si está en esa lista (si no, es el scope del
+  controller). `mk:make:auth-user <Scope> --managed-by=<Manager>` suma el scope a `$roleGuards` del
+  `RoleController` del manager, o avisa el paso manual si ese controller es anterior. **⚠️ Un
+  controller ya generado no se regenera**: copiá `$roleGuards`, `constrainQuery()` e
+  `inputParaEscritura()` del stub, y poné en la lista los scopes que ese controller administra.
+- **Feature: `CRUDSmart::constrainQuery($query, $request)`.** Gancho del controller, vacío por
+  defecto, para limitar las filas que administra cuando su tabla es compartida. Corre en el
+  listado, en `show()` y en `findScopedOrFail()` (el lookup de `update()` y `destroy()`), después de
+  los `beforeQuery` de los plugins; no corre cuando `findScopedOrFail()` carga otro modelo.
+- **Fix (seguridad): el `RoleController` que genera `mk:make:auth-user` pone él el `guard` del rol.**
+  En el alta es el scope del controller, mande lo que mande el body (también en un alta en lote), y
+  la edición no lo cambia. Antes `guard` era un campo más del `$fillable`: con sólo
+  `{scope}.roles.create`, `POST /roles {"guard":"customer"}` creaba un rol de otro scope, y ese rol
+  aceptaba abilities de ese scope que el actor no tenía, porque `AccessGrantGuard` lee un rol de otro
+  scope como un recurso administrado. Sin `guard`, el rol quedaba con el default de la columna
+  (`web`), que no es ningún scope. **⚠️ Un controller ya generado no se regenera**: copiá
+  `inputParaEscritura()` de `auth-user/role-controller.stub` a `Http/Controllers/RoleController.php`
+  de cada scope. Si ese controller administra roles de varios scopes, validá el `guard` contra la
+  lista de los que administra (`in:admin,member`) en el alta y en la edición.
+  Los roles ya creados con un `guard` ajeno o con `web` siguen en la base con sus abilities, y la
+  edición ya no los corrige: revisalos con
+  `SELECT id, name, guard FROM roles WHERE guard NOT IN (<scopes del proyecto>)`.
+
+## [UNRELEASED] — Tenancy: cruzar de tenant exige membresía o permiso explícito
+
+- **⚠️ BC — un usuario SIN tenant ya no pasa `TenantMembershipGate` con cualquier `X-Tenant-ID`.**
+  Antes, un usuario con `getTenantId()` null (por ejemplo el que crea
+  `mk:auth:create-super-admin --without-tenant`) operaba en el tenant que mandara. Ahora el gate deja
+  actuar en el tenant T del request sólo si (1) T es el tenant del usuario, (2)
+  `belongsToTenant(T)` dice que sí, o (3) el usuario tiene la ability
+  `mk_director.tenant.cross_tenant_ability` (default `tenancy.any`, env
+  `MK_TENANT_CROSS_TENANT_ABILITY`) **por nombre exacto**, por rol o grant directo. Si no, 403
+  `ERR_TENANT_MISMATCH`, con o sin tenant propio. `*` y `tenancy.*` no la cubren: con roles por
+  tenant el dueño de un tenant tiene `*` dentro de su tenant. **Migración**: a cada usuario que
+  deba navegar tenants, `php artisan mk:auth:grant <scope> <login> --abilities=tenancy.any` (o
+  `giveAbilityTo('tenancy.any')`, o la ability en un rol de la plataforma).
+- **Feature: `HasTenantMembership::belongsToTenant($tenantId)`.** Por defecto compara con el tenant
+  propio (como string; sin tenant, false). Un proyecto con usuarios en varios tenants lo
+  sobreescribe para leer su tabla de membresías, y el usuario pasa el gate en esos tenants.
+- **Cambio: `MkMultiTenantPlugin` sigue la misma regla** (`TenantMembershipGate::allows()`, pública):
+  usa el tenant del `TenantContext` sólo si el usuario puede actuar ahí; si no, el suyo. Un usuario
+  sin tenant y sin el permiso no resuelve nada (401 en `strict_mode`), como antes de la entrada de
+  abajo. Un usuario con tenant y `tenancy.any` (o miembro) ahora opera en el tenant del header.
+- **Quién otorga `tenancy.any`.** `AccessGrantGuard` exige tenerla por **nombre exacto** para darla o
+  quitarla como grant directo, para asignar o quitar un rol que la tiene, para meterla o sacarla de
+  un rol (también con `*`: el atajo de `*` ya no la saltea), y para crear, renombrar a ella o borrar
+  la ability → 403 `ERR_ACCESS_NOT_HELD`. Con un tenant en el contexto nadie la otorga, ni quien la
+  tiene → 403 `ERR_PLATFORM_ABILITY`. Así el dueño de un tenant (con `*`) no se la da a los suyos.
+  La consola (`mk:auth:grant`, seeders) no tiene actor y la otorga: es el camino del operador para
+  darla la primera vez.
+- **`mk:prune-abilities`** cuenta la ability de cruzar tenants como viva (no la poda ni con
+  `--incluir-otorgadas`). **`mk:auth:create-super-admin --without-tenant`** ya no avisa que el usuario
+  ve todos los tenants: avisa que recibe 403 hasta tener la ability y cómo dársela.
+- Usuarios sin `HasTenantMembership`: sin cambios (LAR-05, `ERR_TENANT_MEMBERSHIP_REQUIRED`,
+  allowlist). Tests: `tests/Unit/Tenancy/TenantMembershipGateCrossTenantTest.php`,
+  `tests/Unit/Tenancy/MkMultiTenantPluginContextTest.php`,
+  `tests/Feature/Tenancy/TenantIsolationMiddlewareChainTest.php`,
+  `tests/Feature/Auth/AccessGrantGuardTest.php`, `tests/Feature/Auth/AuthGrantCommandTest.php`,
+  `tests/Feature/Console/CrossTenantAbilityCommandsTest.php`.
+
+## [UNRELEASED] — Tenancy: la columna del tenant se llena desde el contexto al crear
+
+- **Feature: `HasTenantScope` llena la columna del tenant al crear.** En un modelo que optó
+  (`protected static bool $usesTenant = true`) y con `mk_director.tenant.enabled`, el evento
+  `creating` pone en `getTenantKey()` el tenant del `TenantContext` (el `X-Tenant-ID` ya resuelto
+  por `TenantResolver` y validado contra el usuario por `TenantMembershipGate`, o el de un
+  `TenantContext::run()` en un job o comando). Sólo si la columna vino vacía (`null` o `''`): un
+  valor explícito nunca se pisa. Sin tenant en el contexto no hace nada (el `strict` y el
+  `fail_closed` se resuelven en otro lado). Antes nada llenaba la columna: la fila nacía sin
+  tenant salvo que el código la copiara a mano. Tests:
+  `tests/Feature/Tenancy/HasTenantScopeFillOnCreateTest.php`.
+- **Cambio: `MkMultiTenantPlugin` usa el `TenantContext` para un usuario sin tenant.**
+  `resolveTenantId()` sigue usando el tenant del usuario (`getTenantId()`, después la columna
+  legacy). Sólo si el usuario no tiene tenant (un super-admin) usa el del contexto, o sea el
+  `X-Tenant-ID`; antes recibía 401. (Reemplazado por la entrada de arriba: ahora exige
+  membresía o `tenancy.any`.) El tenant del usuario
+  gana siempre porque el contexto es el header crudo: `TenantResolver` lo pone antes de autenticar
+  y sólo `mk.auth` lo compara con el usuario. Sin usuario autenticado sigue sin resolver nada, así
+  que el 401 de `strict_mode`, el 401 del `beforeDelete` y la lista cerrada de columnas quedan
+  igual.
+  Tests: `tests/Unit/Tenancy/MkMultiTenantPluginContextTest.php`.
+
 ## [UNRELEASED] — `mk-studio:perf`: el borrado de la base temporal no depende del autovacuum
 
 - **Fix: `mk-studio:perf` fallaba de forma intermitente en PostgreSQL con un rol que no es

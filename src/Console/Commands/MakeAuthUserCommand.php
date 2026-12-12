@@ -3464,6 +3464,10 @@ PHP;
         // Registrar managed.php en el ServiceProvider (loadRoutesFrom idempotente).
         $this->extendServiceProviderWithManagedRoutes($basePath, $scope);
 
+        // El RoleController del manager sólo ve los roles de `$roleGuards`: sin
+        // sumarle este scope, nadie podría administrar sus roles.
+        $this->extendManagerRoleGuards($basePath, $managedBy, $scopeLower);
+
         $this->newLine();
         $this->warn("📋 Recurso managed habilitado ({$managedBy} → {$scope}). Siguientes pasos:");
         $this->line("   • Endpoint:   /api/{$managerLower}/{$scopePlural} (guard mk.auth:{$managerLower})");
@@ -3472,6 +3476,53 @@ PHP;
         $this->line("   2. php artisan mk:discover-abilities --module={$scope} --force  (descubre {$managerLower}.{$scopePlural}.*)");
         $this->line("   3. php artisan db:seed --class=\"App\\Modules\\{$scope}\\Database\\Seeders\\{$scope}ManagedBy{$managedBy}Seeder\"");
         $this->line("      (concede esas abilities a los roles admin/viewer del scope {$managerLower}; correr DESPUÉS del {$managedBy}RolesSeeder).");
+    }
+
+    /**
+     * Suma `$scopeLower` a `$roleGuards` del `RoleController` del manager, para
+     * que administre los roles del scope que tiene a cargo. Idempotente. Si el
+     * controller no existe o es de antes de `$roleGuards`, avisa el paso manual.
+     */
+    protected function extendManagerRoleGuards(string $basePath, string $managedBy, string $scopeLower): void
+    {
+        $path = dirname($basePath)."/{$managedBy}/Http/Controllers/RoleController.php";
+        $patched = File::exists($path) ? self::withManagedRoleGuard(File::get($path), $scopeLower) : null;
+
+        if ($patched === null) {
+            $this->warn("   ⚠️  No se pudo sumar '{$scopeLower}' a `\$roleGuards` de {$managedBy}/Http/Controllers/RoleController.php:");
+            $this->line("      agregalo a mano para que {$managedBy} administre los roles de este scope (ver `auth-user/role-controller.stub`).");
+            $this->line("      Si {$managedBy} todavía no se generó, hacelo después de generarlo: su RoleController nace sólo con su propio scope.");
+
+            return;
+        }
+
+        File::put($path, $patched);
+        $this->line("   • Roles:      {$managedBy}/Http/Controllers/RoleController.php administra los roles del scope '{$scopeLower}' (`\$roleGuards`).");
+    }
+
+    /**
+     * El fuente de un `RoleController` con `$guard` en su `$roleGuards`; el
+     * mismo fuente si ya estaba, y null si no declara esa propiedad.
+     */
+    public static function withManagedRoleGuard(string $source, string $guard): ?string
+    {
+        if (! preg_match('/protected array \$roleGuards = \[([^\]]*)\];/', $source, $match)) {
+            return null;
+        }
+
+        // Se rearma la lista en vez de pegarle un ítem al texto: una coma
+        // final, varias líneas o una lista vacía (lo que deja un formateador)
+        // daban PHP inválido.
+        $guards = array_values(array_filter(
+            array_map(fn (string $item): string => trim($item, " \t\n\r'\""), explode(',', $match[1])),
+            fn (string $item): bool => $item !== '',
+        ));
+
+        if (in_array($guard, $guards, true)) {
+            return $source;
+        }
+
+        return str_replace($match[0], "protected array \$roleGuards = ['".implode("', '", [...$guards, $guard])."'];", $source);
     }
 
     /**

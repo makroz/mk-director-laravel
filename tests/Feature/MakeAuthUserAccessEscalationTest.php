@@ -340,6 +340,95 @@ test('rol: el CRUD no escribe `is_fixed`, ni en el alta ni en la edición', func
 });
 
 /**
+ * 🔴 The role's `guard` came from the body. Measured by QA on a pilot: with only
+ * `admin.roles.create` and `admin.roles.update`, `POST /roles {"guard":"customer"}`
+ * was a 201 with that guard, and the role then took `customer.*` abilities the
+ * actor did not hold, because `AccessGrantGuard` reads a role of another scope as
+ * a managed resource whose own names the route already gated. Without `guard`
+ * the role was left with the column default (`web`), which is no scope at all.
+ */
+test('rol: el `guard` del alta es el del scope, mande lo que mande el body — también en lote', function () {
+    bootGeneratedCrew($this);
+    $manager = crewUser('encargado', ['crew.roles.update']);
+
+    expect(crewRoleController()->store(crewPut(['name' => 'ajeno', 'guard' => 'customer'], $manager, 'POST'))->getStatusCode())->toBe(201);
+    expect(crewRoleController()->store(crewPut(['name' => 'sin-guard'], $manager, 'POST'))->getStatusCode())->toBe(201);
+    expect(crewRoleController()->store(crewPut([['name' => 'lote-a', 'guard' => 'platform'], ['name' => 'lote-b']], $manager, 'POST'))->getStatusCode())->toBe(201);
+
+    expect(Role::query()->whereIn('name', ['ajeno', 'sin-guard', 'lote-a', 'lote-b'])->pluck('guard', 'name')->all())
+        ->toEqualCanonicalizing(['ajeno' => 'crew', 'sin-guard' => 'crew', 'lote-a' => 'crew', 'lote-b' => 'crew'])
+        ->toHaveCount(4);
+});
+
+test('rol: editar no cambia el `guard`; el resto del body sí se escribe (contraprueba)', function () {
+    bootGeneratedCrew($this);
+    $manager = crewUser('encargado', ['crew.roles.update']);
+    $waiter = crewRole('mesero', []);
+
+    expect(crewRoleController()->update(crewPut(['name' => 'mozo', 'guard' => 'customer'], $manager), (string) $waiter->getKey())->getStatusCode())->toBe(200);
+
+    expect($waiter->fresh()->only(['name', 'guard']))->toBe(['name' => 'mozo', 'guard' => 'crew']);
+});
+
+/**
+ * 🔴 The table `roles` is shared by every scope and the generated CRUD read it
+ * whole. With `crew.roles.update`, a role of ANOTHER scope was reachable by id,
+ * and `AccessGrantGuard` let its own scope's abilities through (it reads such a
+ * role as a managed resource the route already gated). The generated controller
+ * only sees the roles of its scope: another scope's role is a 404, even with `*`.
+ */
+test('🔴 rol de OTRO scope: no se lista, y ver, editar, sincronizar y borrar dan 404 sin escribir, ni con `*`', function () {
+    bootGeneratedCrew($this);
+    $owner = crewUser('dueño', ['*']);
+    crewRole('mesero', []);
+    $foreign = [
+        Role::query()->create(['name' => 'cliente-vip', 'guard' => 'customer']),
+        Role::query()->create(['name' => 'cliente', 'guard' => 'customer']),
+    ];
+
+    $all404 = ['update' => '404', 'sync' => '404', 'destroy' => '404'];
+    expect(crewForeignOutcomes($owner, ...$foreign))->toBe(['cliente-vip' => $all404, 'cliente' => $all404]);
+    expect(fn () => crewRoleController()->show(crewPut([], $owner, 'GET'), (string) $foreign[0]->getKey()))->toThrow(ModelNotFoundException::class);
+
+    foreach ($foreign as $role) {
+        expect($role->fresh()?->only(['name', 'guard']))->toBe(['name' => $role->name, 'guard' => 'customer'])
+            ->and(roleAbilityNames($role))->toBe([]);
+    }
+
+    $listed = crewRoleController()->index(crewPut([], $owner, 'GET'))->getContent();
+    expect($listed)->toContain('mesero')->not->toContain('cliente');
+});
+
+/**
+ * A manager scope administers the roles of the scopes it declares in
+ * `$roleGuards` (what `--managed-by` adds): those are listed, edited and
+ * created with their own guard. Any other scope stays closed.
+ */
+test('rol: con un scope declarado en `$roleGuards`, sus roles se administran; los de un tercero siguen cerrados', function () {
+    bootGeneratedCrew($this);
+    if (! class_exists('CrewManagingCustomerRoleController', false)) {
+        eval('class CrewManagingCustomerRoleController extends \\App\\Modules\\Crew\\Http\\Controllers\\RoleController { protected array $roleGuards = ["crew", "customer"]; }');
+    }
+    $controller = fn () => new CrewManagingCustomerRoleController;
+    $owner = crewUser('dueño', ['*']);
+    $customer = Role::query()->create(['name' => 'cliente-vip', 'guard' => 'customer']);
+    $platform = Role::query()->create(['name' => 'soporte', 'guard' => 'platform']);
+
+    expect($controller()->update(crewPut(['name' => 'cliente-oro', 'guard' => 'crew'], $owner), (string) $customer->getKey())->getStatusCode())->toBe(200);
+    expect($customer->fresh()->only(['name', 'guard']))->toBe(['name' => 'cliente-oro', 'guard' => 'customer']);
+    expect(fn () => $controller()->update(crewPut(['name' => 'tomado'], $owner), (string) $platform->getKey()))->toThrow(ModelNotFoundException::class);
+
+    foreach (['customer' => 'customer', 'platform' => 'crew', '' => 'crew'] as $sent => $stored) {
+        $name = 'nuevo-'.($sent ?: 'sin-guard');
+        expect($controller()->store(crewPut(array_filter(['name' => $name, 'guard' => $sent ?: null]), $owner, 'POST'))->getStatusCode())->toBe(201);
+        expect(Role::query()->where('name', $name)->value('guard'))->toBe($stored);
+    }
+
+    $listed = $controller()->index(crewPut([], $owner, 'GET'))->getContent();
+    expect($listed)->toContain('cliente-oro')->not->toContain('soporte');
+});
+
+/**
  * 🔴 Las abilities eran la tercera puerta al mismo acceso.
  *
  * Roles y grants apuntan a la ability por id: renombrarla es cambiarles el
