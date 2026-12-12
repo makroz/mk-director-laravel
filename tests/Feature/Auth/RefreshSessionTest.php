@@ -88,13 +88,26 @@ final class RefreshSessionCountingHasher
 {
     public int $checks = 0;
 
+    public int $makes = 0;
+
+    /** @var list<string> */
+    public array $checked = [];
+
     public function __construct(private readonly object $inner) {}
 
     public function check(mixed ...$args): bool
     {
         $this->checks++;
+        $this->checked[] = (string) $args[1];
 
         return $this->inner->check(...$args);
+    }
+
+    public function make(mixed ...$args): string
+    {
+        $this->makes++;
+
+        return $this->inner->make(...$args);
     }
 
     public function __call(string $method, array $args): mixed
@@ -367,9 +380,32 @@ test('🔴 e) el hasher corre también cuando el correo no existe', function (st
 
     expect($response->getStatusCode())->toBe(422);
     expect($counting->checks)->toBe(1);
+    // 🔴 Y NADA MÁS QUE ESE `check`. El hash descartable vivía en un `static`, que
+    // PHP vacía al terminar cada request: cada correo inexistente pagaba
+    // `make` + `check`, el doble que una clave mala (medido: 458 ms contra 251).
+    expect($counting->makes)->toBe(0);
+    // Con el algoritmo y el costo de una clave real: si no, el reloj vuelve a hablar.
+    expect(Hash::info($counting->checked[0]))->toEqual(Hash::info(Hash::make('any')));
 })->with([
     'correo inexistente' => ['nobody@refresh.local'],
     'CONTROL: correo existente, clave mala' => ['admin@refresh.local'],
+]);
+
+test('e) el hash descartable de cada driver tiene el algoritmo y el costo de una clave real', function (array $hashing) {
+    config(['hashing' => $hashing]);
+    $this->httpApp['hash']->forgetDrivers();
+    $counting = new RefreshSessionCountingHasher($this->httpApp['hash']);
+    Hash::swap($counting);
+
+    $response = $this->httpPost('/api/admin/auth/login', ['email' => 'nobody@refresh.local', 'password' => 'wrong-password']);
+
+    expect($response->getStatusCode())->toBe(422);
+    expect([$counting->checks, $counting->makes])->toBe([1, 0]);
+    expect(Hash::info($counting->checked[0]))->toEqual(Hash::info(Hash::make('any')));
+})->with([
+    'bcrypt sin rounds en la config (default 12)' => [['driver' => 'bcrypt']],
+    'argon' => [['driver' => 'argon', 'argon' => ['memory' => 8192, 'time' => 1, 'threads' => 1]]],
+    'argon2id sin opciones (defaults del hasher)' => [['driver' => 'argon2id']],
 ]);
 
 // ─── f) «Equipo público»: el servidor corta a los 15 minutos sin uso ────────

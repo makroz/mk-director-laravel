@@ -2938,15 +2938,40 @@ abstract class BaseAuthController extends BaseController
     /**
      * Hash descartable para el login sin usuario, del driver y el costo
      * configurados (un hash fijo de otro costo volvería a delatar por el reloj).
-     * Se calcula una vez por proceso y driver.
      *
-     * ponytail: el PRIMER login sin usuario de cada proceso paga `make` + `check`.
+     * 🔴 SE ARMA, NO SE CALCULA. Antes salía de `Hash::make()` guardado en un
+     * `static`, pero PHP vacía los `static` al terminar cada request (FPM,
+     * `artisan serve`): cada correo inexistente pagaba `make` + `check`, el doble
+     * que una clave mala. Medido: 458 ms contra 251. Un `check` cuesta lo que
+     * dice el encabezado del hash (algoritmo y costo), no lo que hay después, así
+     * que alcanza con el encabezado de la config y bytes al azar.
+     *
+     * Los defaults son los de `BcryptHasher` y `ArgonHasher` cuando la config no
+     * trae la clave. Un driver propio cae al `make` de siempre.
      */
     protected function dummyPasswordHash(): string
     {
-        static $hashes = [];
+        $driver = Hash::getDefaultDriver();
+        $random = static fn (int $bytes): string => rtrim(base64_encode(random_bytes($bytes)), '=');
 
-        return $hashes[Hash::getDefaultDriver()] ??= Hash::make(Str::random(40));
+        return match ($driver) {
+            // El alfabeto de bcrypt es el de base64 con `.` en vez de `+`.
+            'bcrypt' => sprintf('$2y$%02d$', (int) (config('hashing.bcrypt.rounds') ?? 12))
+                .substr(strtr($random(40), '+', '.'), 0, 53),
+            'argon', 'argon2id' => sprintf(
+                '$%s$v=19$m=%d,t=%d,p=%d$%s$%s',
+                $driver === 'argon' ? 'argon2i' : 'argon2id',
+                (int) (config('hashing.argon.memory') ?? 1024),
+                (int) (config('hashing.argon.time') ?? 2),
+                // `ArgonHasher::threads()`: con sodium, PHP sólo hace un hilo.
+                defined('PASSWORD_ARGON2_PROVIDER') && PASSWORD_ARGON2_PROVIDER === 'sodium'
+                    ? 1
+                    : (int) (config('hashing.argon.threads') ?? 2),
+                $random(16),
+                $random(32),
+            ),
+            default => Hash::make(Str::random(40)),
+        };
     }
 
     /**
