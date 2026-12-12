@@ -429,6 +429,9 @@ test('auto_url convierte la columna de un modelo sin Resource, sin tocar el orig
     // conserva la ruta y no queda sucio: nadie puede guardar la URL por error.
     expect($model->photo_path)->toBe('admins/a.jpg')
         ->and($model->isDirty())->toBeFalse();
+
+    // La columna sigue en su lugar: convertir no reordena el JSON.
+    expect(array_keys($json))->toBe(['id', 'name', 'photo_path', 'photo_url']);
 });
 
 test('auto_url convierte la columna dentro de un Resource (show, store, update)', function () {
@@ -511,4 +514,33 @@ test('una URL como texto se respeta cuando no es el eco de una ruta guardada', f
     'alta' => ['create', 'uploads/admin/a.jpg'],
     'columna vacía' => ['update', null],
     'ya guardaba una URL' => ['update', 'https://cdn.example.com/old.jpg'],
+    // No es el eco: es otra URL, y el cliente quiso escribirla.
+    'otra URL sobre una ruta guardada' => ['update', 'uploads/admin/a.jpg'],
 ]);
+
+test('el eco también se reconoce en un disk con URL relativa', function () {
+    config(['filesystems.disks.relative' => [
+        'driver' => 'local', 'root' => $this->tempDir, 'url' => '/storage', 'visibility' => 'public', 'throw' => false,
+    ]]);
+    $plugin = buildFileStoragePluginWithContext(
+        ['fields' => ['avatar'], 'disk' => 'relative', 'path' => 'uploads/admin', 'auto_url' => true],
+        (object) ['avatar' => 'uploads/admin/a.jpg'],
+    );
+
+    $data = ['avatar' => '/storage/uploads/admin/a.jpg'];
+    $plugin->beforeSave(Request::create('/api/admins/1', 'PATCH'), $data, 'update');
+
+    expect($data)->toBe([]);
+});
+
+test('sin auto_url no hay eco que frenar: el texto se escribe', function () {
+    $plugin = buildFileStoragePluginWithContext(
+        ['fields' => ['avatar'], 'disk' => 'public', 'path' => 'uploads/admin', 'auto_url' => false],
+        (object) ['avatar' => 'uploads/admin/a.jpg'],
+    );
+
+    $data = ['avatar' => 'http://localhost/storage/uploads/admin/a.jpg'];
+    $plugin->beforeSave(Request::create('/api/admins/1', 'PATCH'), $data, 'update');
+
+    expect($data)->toBe(['avatar' => 'http://localhost/storage/uploads/admin/a.jpg']);
+});

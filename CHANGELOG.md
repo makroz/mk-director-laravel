@@ -30,9 +30,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a mano a partir de esa ruta tiene que dejar de hacerlo, o el controller tiene que declarar `'auto_url' => false`.
 - Los accessors `*_url` que pasan por `MkStorage::url()` no cambian: devuelve tal cual lo que ya es una URL. Uno que
   llame a `Storage::disk()->url($this->columna)` dentro de un Resource arma una URL doble: pasarlo a `MkStorage::url()`.
-- En un `update`, si el cliente devuelve como texto la URL que recibió en esa columna, se ignora y la ruta guardada
-  queda como está. Sólo cuando lo guardado es una ruta relativa: una columna vacía o que ya guardaba una URL acepta el
-  texto como antes.
+- En un `update`, si el cliente devuelve como texto la URL que recibió en esa columna (el eco de `auto_url`), se
+  ignora y la ruta guardada queda como está. Sólo el eco: otra URL o cualquier otro texto se escribe como antes.
+- Un export (`ExportConfig`) que incluya una columna de archivo pasa a llevar la URL, firmada y con vencimiento en un
+  disk privado. Para exportar la ruta, `'auto_url' => false` o una columna calculada.
 
 ## [UNRELEASED] — Login: un correo inexistente ya no tarda el doble
 

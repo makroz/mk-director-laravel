@@ -137,7 +137,7 @@ class FileStoragePlugin implements MkPluginInterface
                         $this->pendingDeletions[] = [$disk, $previousPath];
                     }
                 }
-            } elseif ($mode === 'update' && $this->isAutoUrlEcho($data[$columnName] ?? null, $columnName)) {
+            } elseif ($mode === 'update' && ($config['auto_url'] ?? true) && $this->isAutoUrlEcho($data[$columnName] ?? null, $columnName, $disk)) {
                 // `auto_url` responde la URL en esta misma columna. Un front
                 // que reenvía el registro entero la devuelve como texto, y
                 // guardarla pisaría la ruta (en un disk privado, con una URL
@@ -169,17 +169,25 @@ class FileStoragePlugin implements MkPluginInterface
     }
 
     /**
-     * ¿`$value` es la URL que `auto_url` respondió, devuelta como texto?
+     * ¿`$value` es la URL que `auto_url` respondió para lo guardado, devuelta
+     * como texto?
      *
-     * Sólo cuando lo guardado es una ruta relativa: una columna vacía o que ya
-     * guardaba una URL no tiene ruta que proteger, y ahí el texto se respeta.
+     * Se compara contra la URL que el plugin arma hoy para la ruta guardada,
+     * sin la query: en un disk privado la firma cambia en cada respuesta. Así
+     * sólo se frena el eco. Cualquier otro texto (otra URL, una ruta) es lo que
+     * el cliente quiso escribir y se respeta.
      */
-    protected function isAutoUrlEcho(mixed $value, string $columnName): bool
+    protected function isAutoUrlEcho(mixed $value, string $columnName, string $disk): bool
     {
-        $isUrl = fn (mixed $v): bool => is_string($v) && preg_match('#^https?://#i', $v) === 1;
         $stored = $this->resolvePreviousPath($columnName);
 
-        return $isUrl($value) && $stored !== null && ! $isUrl($stored);
+        if (! is_string($value) || $value === '' || $stored === null || $value === $stored) {
+            return false;
+        }
+
+        $sinQuery = fn (?string $url): string => explode('?', (string) $url, 2)[0];
+
+        return $sinQuery($value) === $sinQuery(app(MkStorage::class)->url($disk, $stored));
     }
 
     /**
@@ -261,7 +269,8 @@ class FileStoragePlugin implements MkPluginInterface
 
             if ($urls !== []) {
                 $copy = clone $data;
-                $copy->setRawAttributes($urls + $data->getAttributes());
+                // `array_replace` y no `+`: la columna queda en su lugar del JSON.
+                $copy->setRawAttributes(array_replace($data->getAttributes(), $urls));
                 $data = $copy;
             }
 
