@@ -802,14 +802,23 @@ trait CRUDSmart
         //
         // 🔴 En LOTE, sobre la página entera: un `$item->loadMissing()` dentro
         // de un `foreach` son 2 queries POR FILA (medido: 8 queries con 3
-        // filas, 22 con 10). Así son 2 en total, sean 3 filas o 100. El guard
+        // filas, 22 con 10). Así son 3 en total, sean 3 filas o 100. El guard
         // de lazy loading no lo ve —es carga explícita—; lo pinea la cuenta de
         // queries de `ListadoSinNMasUnoTest`.
         if (
             is_subclass_of($modelClass, AuthUser::class)
             || $modelClass === AuthUser::class
         ) {
-            (new EloquentCollection($paginator->items()))->loadMissing(['roles', 'directAbilities']);
+            $users = (new EloquentCollection($paginator->items()))->loadMissing(['roles', 'directAbilities']);
+
+            // Las abilities de esos roles, también en lote: sin ellas `getEffectiveAbilities()` —lo que responde
+            // por fila el Resource generado— hace una query POR FILA (medido: 113 con 100 filas, 14 así). Quedan
+            // ocultas en el JSON: son para calcular, y salen sólo si el cliente las pidió (`?include=`) o el
+            // controller las puso en su `with`, que es cuando ya llegan cargadas.
+            $users->pluck('roles')->flatten()
+                ->reject(fn ($role) => $role->relationLoaded('abilities'))
+                ->pipe(fn ($roles) => EloquentCollection::make($roles->all())->load('abilities'))
+                ->each(fn ($role) => $role->makeHidden('abilities'));
         }
 
         // R-PKG-024 (v1.7.0 GA) — single-level envelope. We pass the
