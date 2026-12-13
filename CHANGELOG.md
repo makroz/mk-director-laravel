@@ -12,6 +12,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > `canMk()`**, y no avisa. El cableado correcto (`path repository` con symlink)
 > está en `docs/guides/ARRANQUE.md` del monorepo.
 
+## [UNRELEASED] — El listado de usuarios no consulta las abilities por fila
+
+### Fixed
+
+- **`CRUDSmart::index()` sobre un modelo `AuthUser` hacía una consulta por fila.** Cargaba `roles` y `directAbilities`
+  para la página, pero no las abilities de esos roles, así que `getEffectiveAbilities()` (lo que responde por fila el
+  Resource que genera `mk:make:auth-user`) las iba a buscar usuario por usuario. Ahora van en lote, en una consulta por
+  página. Medido en un consumidor, con 100 filas: **113 → 14 consultas, 86 → 30 ms**.
+- La respuesta no cambia: las abilities que carga el listado quedan ocultas en cada rol. `roles[].abilities` sale, como
+  antes, sólo con `?include=roles.abilities` o si el controller las pone en su `with`.
+- No hay que tocar los módulos ya generados. Un listado propio, que no pasa por `CRUDSmart`, sí tiene que pedirlas:
+  `->with(['roles.abilities', 'directAbilities'])`.
+
 ## [UNRELEASED] — Cambiarle la clave a un usuario desde el CRUD cierra sus sesiones
 
 ### Fixed

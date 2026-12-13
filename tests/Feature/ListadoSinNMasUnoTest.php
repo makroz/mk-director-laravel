@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Http\Request;
+use Illuminate\Http\Resources\Json\JsonResource;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Mk\Director\Auth\Models\AuthUser;
@@ -62,6 +63,35 @@ final class NpAdminController extends SmartController
     // Sin `with`: el index tiene que cargar roles y abilities igual, en lote.
     protected array $mkConfig = [
         'model' => NpAdmin::class,
+        'features' => ['authorize_with_policy' => false],
+    ];
+}
+
+/** Lo que responde por fila el Resource que genera `mk:make:auth-user`. */
+final class NpAdminResource extends JsonResource
+{
+    public function toArray(Request $request): array
+    {
+        return ['id' => $this->id, 'abilities' => $this->getEffectiveAbilities()];
+    }
+}
+
+final class NpAdminWithAbilitiesController extends SmartController
+{
+    // El `with` que declara el controller generado: los roles, sin sus abilities.
+    protected array $mkConfig = [
+        'model' => NpAdmin::class,
+        'resource' => NpAdminResource::class,
+        'with' => ['roles', 'directAbilities'],
+        'features' => ['authorize_with_policy' => false],
+    ];
+}
+
+final class NpAdminIncludeController extends SmartController
+{
+    protected array $mkConfig = [
+        'model' => NpAdmin::class,
+        'allowedIncludes' => ['roles.abilities'],
         'features' => ['authorize_with_policy' => false],
     ];
 }
@@ -160,6 +190,11 @@ beforeEach(function () {
         });
     }
 
+    Schema::create('ability_role', function ($t) {
+        $t->unsignedBigInteger('ability_id');
+        $t->unsignedBigInteger('role_id');
+    });
+
     Schema::create('np_categories', function ($t) {
         $t->id();
         $t->string('name');
@@ -193,7 +228,7 @@ function queriesDe(callable $fn): int
     return $cantidad;
 }
 
-/** Siembra $n admins, cada uno con un rol y una ability directa propios. */
+/** Siembra $n admins, cada uno con un rol (que trae su ability) y una ability directa propios. */
 function sembrarAdmins(int $n): void
 {
     $desde = DB::table('np_admins')->count() + 1;
@@ -206,6 +241,8 @@ function sembrarAdmins(int $n): void
         $ability = DB::table('abilities')->insertGetId(['name' => "ability{$i}"]);
         DB::table('role_user')->insert(['role_id' => $rol, 'user_id' => $id]);
         DB::table('ability_user')->insert(['ability_id' => $ability, 'user_id' => $id]);
+        $delRol = DB::table('abilities')->insertGetId(['name' => "role-ability{$i}"]);
+        DB::table('ability_role')->insert(['ability_id' => $delRol, 'role_id' => $rol]);
     }
 }
 
@@ -221,14 +258,14 @@ function sembrarGastos(int $n): void
 }
 
 /** @return array{0:int,1:array} queries del index y las filas que devolvió. */
-function indexDeAdmins(): array
+function indexDeAdmins(string $controller = NpAdminController::class, array $params = []): array
 {
-    $request = Request::create('/x', 'GET');
+    $request = Request::create('/x', 'GET', $params);
     app()->instance('request', $request);
     $respuesta = null;
 
-    $queries = queriesDe(function () use ($request, &$respuesta) {
-        $respuesta = app(NpAdminController::class)->index($request);
+    $queries = queriesDe(function () use ($controller, $request, &$respuesta) {
+        $respuesta = app($controller)->index($request);
     });
 
     return [$queries, $respuesta->getData(true)['data']];
@@ -287,6 +324,38 @@ test('🔴 el index de un AuthUser carga roles y abilities en lote, no por fila'
     foreach ($filas10 as $fila) {
         expect($fila['roles'])->toHaveCount(1)
             ->and($fila['direct_abilities'])->toHaveCount(1);
+    }
+});
+
+test('🔴 un Resource que responde las abilities de cada fila no consulta por fila', function () {
+    sembrarAdmins(3);
+    indexDeAdmins(NpAdminWithAbilitiesController::class);
+    [$con3] = indexDeAdmins(NpAdminWithAbilitiesController::class);
+
+    sembrarAdmins(7);
+    // Un usuario sin rol tampoco puede sumar una query.
+    DB::table('np_admins')->insert(['name' => 'sin rol', 'email' => 'sin-rol@x.test', 'password' => 'x']);
+    [$con11, $filas11] = indexDeAdmins(NpAdminWithAbilitiesController::class);
+
+    expect($con11)->toBe($con3)
+        ->and($filas11)->toHaveCount(11);
+
+    foreach ($filas11 as $fila) {
+        $i = $fila['id'];
+        expect($fila['abilities'])->toEqualCanonicalizing($i === 11 ? [] : ["role-ability{$i}", "ability{$i}"]);
+    }
+});
+
+test('las abilities de los roles que carga el listado no se suman a la respuesta', function () {
+    sembrarAdmins(2);
+
+    foreach (indexDeAdmins()[1] as $fila) {
+        expect($fila['roles'][0])->toHaveKey('name')->not->toHaveKey('abilities');
+    }
+
+    // Salen sólo si el cliente las pide con `?include=`.
+    foreach (indexDeAdmins(NpAdminIncludeController::class, ['include' => 'roles.abilities'])[1] as $fila) {
+        expect($fila['roles'][0]['abilities'])->toHaveCount(1);
     }
 });
 
