@@ -3798,6 +3798,13 @@ sesión moría y a los 15 minutos el usuario quedaba afuera (medido en Mozzo: 40
 en el refresh propio después del cambio). Ahora conserva también el refresh
 ligado (`refresh_token_id:`); las demás sesiones y las lápidas se van.
 
+La regla está en `TokenIssuer::revokeOtherTokens($user, $actor)`: cierra las sesiones de `$user` menos la que usa
+`$actor` en el pedido. La usa también el Service que genera `mk:make:auth-user`: ponerle una clave nueva a un usuario
+con `PUT/PATCH /{scope}s/{id}` cierra todas sus sesiones, o las otras si es la propia. Una clave `null`, vacía o de
+puros espacios no la cambia. ⚠️ Un Service generado antes no lo tiene: copiá esas líneas de `beforeUpdate()` y
+`afterUpdate()` del stub, y el `use Mk\Director\Auth\Services\TokenIssuer;`. Esta puerta cierra siempre: no mira
+`mk_director.auth.password_change.revoke_other_sessions`, que es de `password/change` y del código.
+
 #### 3.23.5 El login cuesta lo mismo exista o no el correo
 
 `login()` cortaba con `! $user || … || ! Hash::check(…)`: un correo inexistente

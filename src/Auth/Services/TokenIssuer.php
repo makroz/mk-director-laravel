@@ -385,6 +385,38 @@ class TokenIssuer
     }
 
     /**
+     * Cierra las sesiones de `$user` menos la que está usando `$actor` en este
+     * pedido. Si son la misma persona, sigue adentro donde hizo el cambio; si no,
+     * se van todas: el token del actor no está entre los de `$user`.
+     *
+     * 🔴 LA SESIÓN PROPIA SON DOS TOKENS: el access y su refresh. Antes sólo se
+     * conservaba el access, así que el refresh de quien cambió la clave moría
+     * y a los 15 minutos (cuando vencía el access) quedaba deslogueado —medido
+     * en Mozzo: el refresh de la misma sesión daba 401 después del cambio—.
+     * Se conserva también el refresh ligado (`refresh_token_id:`); las lápidas
+     * de rotaciones anteriores se van, que ya no sirven para refrescar.
+     */
+    public static function revokeOtherTokens(Authenticatable $user, ?Authenticatable $actor): void
+    {
+        if (! method_exists($user, 'tokens')) {
+            return;
+        }
+
+        $current = $actor !== null && method_exists($actor, 'currentAccessToken')
+            ? $actor->currentAccessToken()
+            : null;
+
+        $keep = array_filter([
+            $current?->id,
+            $current instanceof PersonalAccessToken
+                ? self::linkedRefreshTokenId($current->abilities ?? [])
+                : null,
+        ], static fn ($id) => $id !== null);
+
+        $user->tokens()->whereNotIn('id', $keep)->delete();
+    }
+
+    /**
      * Id del refresh token ligado a un access token, o null si el access se
      * emitió sin sesión (tokens anteriores a `issueTokenPair()`).
      *

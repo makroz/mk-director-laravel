@@ -5,13 +5,16 @@ declare(strict_types=1);
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Schema;
+use Laravel\Sanctum\NewAccessToken;
 use Mk\Director\Auth\Access\AccessGrantDeniedException;
 use Mk\Director\Auth\Access\AccessGrantGuard;
 use Mk\Director\Auth\Models\Ability;
 use Mk\Director\Auth\Models\AuthUser;
 use Mk\Director\Auth\Models\Role;
 use Mk\Director\Auth\Pivots\MkPivot;
+use Mk\Director\Auth\Services\TokenIssuer;
 use Mk\Director\Auth\Support\MorphPivot;
 use Mk\Director\Managers\PluginManager;
 use Mk\Director\Plugins\Enterprise\MkMultiTenantPlugin;
@@ -59,7 +62,7 @@ function bootGeneratedCrew(object $test): void
     foreach ([
         'Enums/CrewStatus.php', 'Models/Crew.php', 'Repositories/Contracts/CrewRepositoryInterface.php',
         'Repositories/CrewRepository.php', 'Services/CrewService.php', 'Http/Requests/AssignAccessRequest.php',
-        'Http/Requests/AssignRolesRequest.php', 'Http/Requests/AssignDirectAbilitiesRequest.php', 'Http/Resources/CrewResource.php', 'Http/Controllers/CrewController.php',
+        'Http/Requests/AssignRolesRequest.php', 'Http/Requests/UpdateCrewRequest.php', 'Http/Requests/AssignDirectAbilitiesRequest.php', 'Http/Resources/CrewResource.php', 'Http/Controllers/CrewController.php',
         'Http/Resources/RoleResource.php', 'Http/Resources/AbilityResource.php', 'Http/Controllers/RoleController.php', 'Http/Controllers/AbilityController.php', 'Http/Requests/SyncRoleAbilitiesRequest.php',
     ] as $file) {
         if (! class_exists('App\\Modules\\Crew\\'.str_replace(['/', '.php'], ['\\', ''], $file), false)
@@ -232,6 +235,82 @@ test('la guarda sigue viva en el CRUD de USUARIOS: editar al dueño por el contr
     $controller = new ('App\\Modules\\Crew\\Http\\Controllers\\CrewController');
     expect(crewDenial(fn () => $controller->update($request, (string) $owner->getKey())))->toBe(AccessGrantGuard::ERR_TARGET_OUTRANKS_ACTOR);
 });
+
+/**
+ * 🔴 Ponerle una clave nueva a un usuario desde el CRUD dejaba vivas sus sesiones.
+ *
+ * `password/change`, `password/reset` y los códigos las cierran; el `PUT
+ * /crews/{id}` generado, no: quien estaba adentro con la clave vieja seguía
+ * adentro (medido en un piloto, por HTTP).
+ *
+ * @return array{access: NewAccessToken, refresh: string}
+ */
+function crewSession(AuthUser $user): array
+{
+    if (! Schema::hasTable('personal_access_tokens')) {
+        Schema::create('personal_access_tokens', function ($t) {
+            $t->id();
+            $t->uuidMorphs('tokenable');
+            $t->string('name');
+            $t->string('token', 64)->unique();
+            $t->text('abilities')->nullable();
+            $t->timestamp('last_used_at')->nullable();
+            $t->timestamp('expires_at')->nullable();
+            $t->timestamps();
+        });
+    }
+
+    return (new TokenIssuer)->issueTokenPair($user);
+}
+
+/** El PUT del CRUD de usuarios generado, con `$actor` autenticado por su token `$session`. */
+function crewUserUpdate(array $data, AuthUser $actor, array $session, AuthUser $target): int
+{
+    $actor->withAccessToken($session['access']->accessToken);
+
+    return (new ('App\\Modules\\Crew\\Http\\Controllers\\CrewController'))->update(crewPut($data, $actor), (string) $target->getKey())->getStatusCode();
+}
+
+test('clave nueva desde el CRUD: cierra todas las sesiones de ese usuario, y las de nadie más', function () {
+    bootGeneratedCrew($this);
+    $owner = crewUser('dueño', ['*']);
+    $waiter = crewUser('mesero', []);
+    $mine = crewSession($owner);
+    crewSession($waiter);
+    crewSession($waiter);
+
+    expect(crewUserUpdate(['password' => 'clave-nueva-1'], $owner, $mine, $waiter))->toBe(200);
+
+    expect($waiter->tokens()->count())->toBe(0)
+        ->and($owner->tokens()->count())->toBe(2)
+        ->and(Hash::check('clave-nueva-1', $waiter->fresh()->password))->toBeTrue();
+});
+
+test('la propia clave desde el CRUD: queda la sesión que hace el cambio, con su refresh; las otras se cierran', function () {
+    bootGeneratedCrew($this);
+    $owner = crewUser('dueño', ['*']);
+    crewSession($owner);
+    $mine = crewSession($owner);
+
+    expect(crewUserUpdate(['password' => 'clave-nueva-1'], $owner, $mine, $owner))->toBe(200);
+
+    expect($owner->tokens()->orderBy('id')->pluck('id')->all())
+        ->toBe(collect([(int) $mine['refresh'], $mine['access']->accessToken->id])->sort()->values()->all());
+});
+
+test('editar sin clave, o con la clave vacía, no la cambia ni cierra sesiones', function (array $body) {
+    bootGeneratedCrew($this);
+    $owner = crewUser('dueño', ['*']);
+    $waiter = crewUser('mesero', []);
+    $mine = crewSession($owner);
+    crewSession($waiter);
+
+    expect(crewUserUpdate(['name' => 'mozo'] + $body, $owner, $mine, $waiter))->toBe(200);
+
+    expect($waiter->tokens()->count())->toBe(2)
+        ->and($waiter->fresh()->name)->toBe('mozo')
+        ->and(Hash::check('secreto123', $waiter->fresh()->password))->toBeTrue();
+})->with(['sin clave' => [[]], 'null' => [['password' => null]], 'vacía' => [['password' => '']], 'sólo espacios' => [['password' => '         ']]]);
 
 /**
  * 🔴 El CRUD de ROLES es otra puerta al mismo acceso.

@@ -16,7 +16,6 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
-use Laravel\Sanctum\PersonalAccessToken;
 use Mk\Director\Auth\Attributes\Ability;
 use Mk\Director\Auth\Enums\TwoFactorPolicy;
 use Mk\Director\Auth\Events\AuthEvent;
@@ -2908,31 +2907,12 @@ abstract class BaseAuthController extends BaseController
      * cuarto copiado es un cuarto lugar donde olvidarse del `!= currentToken` y
      * desloguear al que acaba de hacer el cambio.
      *
-     * 🔴 LA SESIÓN PROPIA SON DOS TOKENS: el access y su refresh. Antes sólo se
-     * conservaba el access, así que el refresh de quien cambió la clave moría
-     * y a los 15 minutos (cuando vencía el access) quedaba deslogueado —medido
-     * en Mozzo: el refresh de la misma sesión daba 401 después del cambio—.
-     * Se conserva también el refresh ligado (`refresh_token_id:`); las lápidas
-     * de rotaciones anteriores se van, que ya no sirven para refrescar.
+     * La regla está en `TokenIssuer::revokeOtherTokens()`, que también usa el
+     * Service generado del CRUD de usuarios.
      */
     protected function revokeOtherTokens(Authenticatable $user): void
     {
-        if (! method_exists($user, 'tokens')) {
-            return;
-        }
-
-        $currentToken = method_exists($user, 'currentAccessToken')
-            ? $user->currentAccessToken()
-            : null;
-
-        $keep = array_filter([
-            $currentToken?->id,
-            $currentToken instanceof PersonalAccessToken
-                ? TokenIssuer::linkedRefreshTokenId($currentToken->abilities ?? [])
-                : null,
-        ], static fn ($id) => $id !== null);
-
-        $user->tokens()->whereNotIn('id', $keep)->delete();
+        TokenIssuer::revokeOtherTokens($user, $user);
     }
 
     /**
