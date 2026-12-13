@@ -12,6 +12,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > `canMk()`**, y no avisa. El cableado correcto (`path repository` con symlink)
 > está en `docs/guides/ARRANQUE.md` del monorepo.
 
+## [UNRELEASED] — Cambiarle la clave a un usuario desde el CRUD cierra sus sesiones
+
+### Fixed
+
+- **Seguridad: el `PUT/PATCH /{scope}s/{id}` generado dejaba vivas las sesiones al cambiar la clave.** Quien estaba
+  adentro con la anterior seguía adentro; `password/change`, `password/reset` y los códigos sí las cerraban. Ahora el
+  Service que genera `mk:make:auth-user` las cierra en `afterUpdate()`. Si uno se cambia la propia, queda sólo la sesión
+  que hizo el cambio, con su refresh.
+- **`password: null` en ese mismo endpoint era un 500** (columna NOT NULL), aunque el request generado lo admite, y una
+  clave de puros espacios se guardaba y dejaba a ese usuario sin poder entrar. Las dos significan ahora «no la cambie»
+  (`beforeUpdate()`).
+
+### Added
+
+- `TokenIssuer::revokeOtherTokens($user, $actor)`: cierra las sesiones de `$user` menos la que usa `$actor` en el pedido.
+  Es la regla que ya tenía `BaseAuthController::revokeOtherTokens()`, que ahora la llama.
+
+**⚠️ Un Service ya generado no se regenera**: copiá del stub `auth-user/admin-service.stub` las líneas de la clave en
+`beforeUpdate()` y `afterUpdate()`, y el `use Mk\Director\Auth\Services\TokenIssuer;` (sin él, cada cambio de clave es un
+500). No mira `mk_director.auth.password_change.revoke_other_sessions`: esa opción es sólo de `password/change` y del
+código; acá las sesiones se cierran siempre.
+
 ## [UNRELEASED] — `file_storage.auto_url` convierte de verdad en un CRUD
 
 ### Fixed
