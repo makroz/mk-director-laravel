@@ -79,6 +79,9 @@ interface MkModuleServiceInterface
      * transformadas) que REEMPLAZAN a `data` en el response. Corre ANTES
      * de setExtraData(). Si no se sobreescribe, retorna el mismo $data
      * sin tocar (passthrough).
+     *
+     * `$total`: todas las filas del listado. Un listado por cursor no las
+     * cuenta: son las de la página.
      */
     public function afterList(Request $request, $data, int $total);
 

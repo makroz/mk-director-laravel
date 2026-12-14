@@ -12,6 +12,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > `canMk()`**, y no avisa. El cableado correcto (`path repository` con symlink)
 > está en `docs/guides/ARRANQUE.md` del monorepo.
 
+## [UNRELEASED] — Los listados por cursor andan, y no entregan campos ocultos
+
+### Fixed
+
+- **Seguridad: `?sort=` aceptaba un campo oculto o `hashed`.** En un listado por cursor su valor salía en `next_cursor`:
+  con `?sort=password`, el hash. En uno por página, el orden decía qué fila lo tiene mayor. Ahora ese campo se ignora, como
+  uno que no existe. Los que ordenan están en `ListManager::sortable()`: los de `$fillable` que se ven, la clave,
+  `created_at` y `updated_at` (estos tres, aunque el modelo los oculte).
+- **Todo listado por cursor con un Service era un 500**: `afterList(..., int $total)` recibía `null`. Recibe la cantidad de
+  filas de la página.
+- **Ordenar por un campo que algunas filas tienen vacío perdía esas filas, o era un 500.** Salen donde las pone la base:
+  después de todo valor en PostgreSQL, antes en las otras. Lo hace `ListManager::cursorPaginate()`, con los mismos cursores
+  que Laravel; un orden propio del módulo (expresión, alias, join) sigue en el `cursorPaginate()` de Laravel.
+- Los cursores salen de las filas leídas y no de las que devuelve `afterList()` o cambia un plugin: un hook que tocaba el
+  campo ordenado rompía la página siguiente.
+- Con `?cols=` sin el campo ordenado, el listado por cursor agrega ese campo al SELECT (aparece en la respuesta).
+- Un campo repetido en `?sort=` cuenta una sola vez.
+
+**⚠️ Cambia lo que responde** un listado que hoy ordena por un campo oculto: sale por la clave, descendente.
+
 ## [UNRELEASED] — El listado de usuarios no consulta las abilities por fila
 
 ### Fixed

@@ -12,7 +12,9 @@ use Illuminate\Database\Eloquent\Relations\HasOneOrMany;
 use Illuminate\Database\Eloquent\Relations\HasOneOrManyThrough;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
 use Illuminate\Http\Request;
+use Illuminate\Pagination\CursorPaginator;
 use Illuminate\Pagination\LengthAwarePaginator;
+use Illuminate\Pagination\Paginator;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 
@@ -144,20 +146,11 @@ class ListManager
      */
     public static function keepRelationKeys(Builder $query): Builder
     {
-        $columns = $query->getQuery()->columns;
-
-        if ($columns === null || in_array('*', $columns, true)) {
+        if ($query->getQuery()->columns === null) {
             return $query;
         }
 
-        $model = $query->getModel();
-        $table = $model->getTable();
-
-        if (in_array($table.'.*', $columns, true)) {
-            return $query;
-        }
-
-        $needed = [$model->getKeyName()];
+        $needed = [$query->getModel()->getKeyName()];
         $relations = array_unique(array_map(
             static fn (string $name): string => explode('.', $name)[0],
             array_keys($query->getEagerLoads()),
@@ -176,6 +169,23 @@ class ListManager
                 $relation instanceof HasOneOrMany, $relation instanceof HasOneOrManyThrough => [$relation->getLocalKeyName()],
                 default => [],
             }];
+        }
+
+        return self::select($query, $needed);
+    }
+
+    /**
+     * Adds columns to a SELECT with an explicit list; a `*` already has them.
+     *
+     * @param  list<string>  $needed
+     */
+    private static function select(Builder $query, array $needed): Builder
+    {
+        $columns = $query->getQuery()->columns;
+        $table = $query->getModel()->getTable();
+
+        if ($columns === null || in_array('*', $columns, true) || in_array($table.'.*', $columns, true)) {
+            return $query;
         }
 
         foreach (array_unique($needed) as $column) {
@@ -638,11 +648,9 @@ class ListManager
         }
 
         $sortFields = is_array($sort) ? $sort : explode(',', $sort);
-        // LAR-13: include the model's primary key column name (default 'id')
-        // in the allowed-sort set so consumers with custom PK names can
-        // sort by their PK.
-        $fillable = array_merge($model->getFillable(), [$model->getKeyName(), 'created_at', 'updated_at']);
+        $sortable = self::sortable($model);
         $lastDir = 'desc';
+        $sorted = [];
 
         foreach ($sortFields as $field) {
             $field = trim($field);
@@ -654,10 +662,14 @@ class ListManager
                 $currentDir = 'desc';
             }
 
-            if (in_array($field, $fillable)) {
-                $currentDir = strtolower($currentDir) === 'asc' ? 'asc' : 'desc';
-                $query->orderBy($field, $currentDir);
-                $lastDir = $currentDir;
+            if (in_array($field, $sortable, true)) {
+                $lastDir = strtolower($currentDir) === 'asc' ? 'asc' : 'desc';
+                // Once: a repeated field orders nothing, and the condition of
+                // `cursorPaginate()` grows with the order.
+                if (! isset($sorted[$field])) {
+                    $sorted[$field] = true;
+                    $query->orderBy($field, $lastDir);
+                }
             }
         }
 
@@ -683,6 +695,105 @@ class ListManager
         }
 
         return $query;
+    }
+
+    /**
+     * The columns `?sort=` takes: the fillable ones, the key and the timestamps.
+     *
+     * 🔴 A hidden or `hashed` field is not one of them. The cursor of a list
+     * carries the value of every sorted column, so `?sort=password` answered
+     * the hash in `next_cursor`; and in a list by page the order alone tells
+     * which row has the greater value.
+     *
+     * @return list<string>
+     */
+    public static function sortable(Model $model): array
+    {
+        $secret = static fn (string $field): bool => in_array($field, $model->getHidden(), true)
+            || ($model->getVisible() !== [] && ! in_array($field, $model->getVisible(), true))
+            || $model->hasCast($field, 'hashed');
+
+        // LAR-13: the model's own key name, not a literal 'id'.
+        return array_values(array_unique(array_merge(
+            array_filter($model->getFillable(), static fn (string $field): bool => ! $secret($field)),
+            [$model->getKeyName(), 'created_at', 'updated_at'],
+        )));
+    }
+
+    /**
+     * A page by cursor, with the cursors of Laravel's `cursorPaginate()`.
+     *
+     * 🔴 Laravel compares every sorted column with `>` or `<`, which no null
+     * passes: a sort by a field some rows leave empty lost those rows, and
+     * was a 500 when the page ended in one. Here a null goes where the
+     * database puts it: above every value on PostgreSQL, below on the others.
+     *
+     * An order `applySorting()` does not write (an expression, an alias,
+     * a column of a join, a union, no primary key) goes to Laravel's, as it is.
+     */
+    public static function cursorPaginate(Builder $query, int $perPage): CursorPaginator
+    {
+        $base = $query->getQuery();
+        $key = $query->getModel()->getKeyName();
+        $sortable = self::sortable($query->getModel());
+        $columns = array_column($base->orders ?? [], 'column');
+        $aliases = implode(',', array_filter($base->getColumns(), is_string(...)));
+
+        $own = ! $base->unions
+            && count($columns) === count($base->orders ?? [])
+            && in_array($key, $columns, true)
+            && collect($columns)->every(static fn ($column): bool => in_array($column, $sortable, true)
+                && ! preg_match('/ as \W?'.preg_quote($column, '/').'\b/i', $aliases));
+
+        if (! $own) {
+            return $query->cursorPaginate($perPage);
+        }
+
+        self::select($query, $columns);
+
+        $cursor = CursorPaginator::resolveCurrentCursor();
+        if ($cursor?->pointsToPreviousItems()) {
+            foreach ($base->orders as &$order) {
+                $order['direction'] = $order['direction'] === 'asc' ? 'desc' : 'asc';
+            }
+            unset($order);
+        }
+
+        if ($cursor !== null) {
+            $nullsAreGreatest = $query->getConnection()->getDriverName() === 'pgsql';
+            $orders = $base->orders;
+
+            // (a > x) or (a = x and b > y) or (a = x and b = y and c > z)
+            $query->where(function (Builder $any) use ($orders, $cursor, $key, $nullsAreGreatest): void {
+                foreach ($orders as $i => ['column' => $column, 'direction' => $direction]) {
+                    $value = $cursor->parameter($column);
+                    $nullsComeLast = $nullsAreGreatest === ($direction === 'asc');
+                    if ($value === null && $nullsComeLast) {
+                        continue; // Nothing comes after a null: only the next column tells its rows apart.
+                    }
+
+                    $any->orWhere(function (Builder $all) use ($orders, $cursor, $key, $i, $column, $direction, $value, $nullsComeLast): void {
+                        foreach (array_slice($orders, 0, $i) as ['column' => $tied]) {
+                            $all->where($tied, '=', $cursor->parameter($tied));
+                        }
+                        match (true) {
+                            $value === null => $all->whereNotNull($column),
+                            // The key has no nulls, and alone its range uses the index.
+                            $nullsComeLast && $column !== $key => $all->where(
+                                fn (Builder $after) => $after->where($column, $direction === 'asc' ? '>' : '<', $value)->orWhereNull($column)
+                            ),
+                            default => $all->where($column, $direction === 'asc' ? '>' : '<', $value),
+                        };
+                    });
+                }
+            });
+        }
+
+        return new CursorPaginator($query->limit($perPage + 1)->get(), $perPage, $cursor, [
+            'path' => Paginator::resolveCurrentPath(),
+            'cursorName' => 'cursor',
+            'parameters' => $columns,
+        ]);
     }
 
     protected static function applySearch(Request $request, Builder $query, array $searchable): Builder

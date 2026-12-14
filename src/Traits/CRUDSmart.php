@@ -782,7 +782,7 @@ trait CRUDSmart
 
             $paginationType = $listFeatures['pagination_type'] ?? config('mk_director.features.pagination_type', 'length_aware');
             if ($paginationType === 'cursor') {
-                return $query->cursorPaginate($perPage);
+                return ListManager::cursorPaginate($query, $perPage);
             }
 
             return $query->paginate($perPage);
@@ -837,7 +837,11 @@ trait CRUDSmart
         // the service. This lets a SmartController subclass provide afterList /
         // setExtraData directly (e.g. per-resource metadata) even when several
         // controllers share one service.
-        $total = method_exists($paginator, 'total') ? $paginator->total() : null;
+        //
+        // A cursor counts nothing: `$total` is then the rows of the page. Its cursors are taken here, from the rows as
+        // they were read: a row afterList() or a plugin rewrote no longer says where the next page starts.
+        $total = method_exists($paginator, 'total') ? $paginator->total() : count($paginator->items());
+        $cursors = $paginator instanceof CursorPaginator ? $this->extractPaginationMetadata($paginator) : null;
         $afterListHook = method_exists($this, 'afterList')
             ? $this
             : (($service && method_exists($service, 'afterList')) ? $service : null);
@@ -873,6 +877,10 @@ trait CRUDSmart
         // keys still win on conflict.
         if (($listState = ListManager::restoredState($request)) !== null) {
             $extra = array_merge(['list_state' => (object) $listState], $extra);
+        }
+
+        if ($cursors !== null) {
+            $extra = array_merge(['pagination' => $cursors], $extra);
         }
 
         // Plugin Hook: afterResponse (receives the raw paginator so plugins
