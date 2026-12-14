@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\Contracts\Database\Eloquent\CastsAttributes;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
@@ -26,18 +27,31 @@ use Mk\Director\Tests\MkLaravelTestCase;
  */
 uses(MkLaravelTestCase::class, BootsHttpApp::class);
 
+class CoveredText implements CastsAttributes
+{
+    public function get(Model $model, string $key, mixed $value, array $attributes): string
+    {
+        return 'same';
+    }
+
+    public function set(Model $model, string $key, mixed $value, array $attributes): mixed
+    {
+        return $value;
+    }
+}
+
 class CursorNote extends Model
 {
     protected $table = 'cursor_notes';
 
-    protected $fillable = ['title', 'priority', 'secret', 'pin', 'note', 'seen_at', 'code'];
+    protected $fillable = ['title', 'priority', 'secret', 'pin', 'note', 'seen_at', 'code', 'extra'];
 
     protected $hidden = ['secret'];
 
     // `note` is neither hidden nor listed here, so it is in no answer.
-    protected $visible = ['id', 'title', 'priority', 'pin', 'secret', 'seen_at', 'code'];
+    protected $visible = ['id', 'title', 'priority', 'pin', 'secret', 'seen_at', 'code', 'extra'];
 
-    protected $casts = ['pin' => 'hashed', 'seen_at' => 'datetime'];
+    protected $casts = ['pin' => 'hashed', 'seen_at' => 'datetime', 'extra' => CoveredText::class];
 
     public $timestamps = false;
 
@@ -180,10 +194,9 @@ test('a list by cursor goes through every row once, the ones without a value too
     'sort=priority,-title&dir=asc',
     'sort=title,-priority&dir=asc',
     'sort=-priority,title&dir=asc',
-    // What the column stores and not what the model answers: the fraction of a second, the value under an accessor.
+    // What the column stores and not what its cast answers: the fraction of a second.
     'sort=seen_at&dir=asc',
     'sort=seen_at&dir=desc',
-    'sort=code&dir=asc',
 ]);
 
 test('a hook may answer rows without the sorted field', function (Closure $row) {
@@ -203,16 +216,11 @@ test('a hook may answer rows without the sorted field', function (Closure $row) 
     'resources' => [fn (Model $row) => new JsonResource(['id' => $row->id])],
 ]);
 
-test('an order the module adds by a field the client cannot sort by keeps the rows without a value', function () {
-    $ids = [];
-    do {
-        $page = ListManager::cursorPaginate(CursorNote::query()->orderBy('extra')->orderBy('priority')->orderBy('id'), 3);
-        array_push($ids, ...array_column($page->items(), 'id'));
-        request()->query->set('cursor', $page->nextCursor()?->encode());
-    } while ($page->hasMorePages() && count($ids) < 20);
+test('a cursor never carries the value an accessor or a cast of the app covers', function (string $field) {
+    $cursor = cursorNotes("sort={$field}&dir=asc&per_page=2")['__extraData']['pagination']['next_cursor'];
 
-    expect($ids)->toBe([1, 4, 7, 3, 8, 2, 5, 6]);
-});
+    expect(cursorPayload($cursor)[$field])->toBe('same');
+})->with(['an accessor' => 'code', 'a cast' => 'extra']);
 
 test('a cursor carries every sorted column, also when the client does not ask for it', function () {
     [$pages] = walkCursorNotes('cols=title&sort=priority&dir=asc&per_page=3');
@@ -271,18 +279,22 @@ test('an order the list does not write itself goes on with the paginator of Lara
     'a column with its table' => [fn ($query) => $query->orderBy('cursor_notes.title')->orderBy('id'), [1, 3, 5, 7, 2, 4, 6, 8]],
 ]);
 
-test('an order by a column of a join leaves the field of the same name as it is', function () {
+test('an order by a column of a join leaves the field of the same name as it is', function (Closure $order) {
     Schema::create('cursor_kinds', function ($t) {
         $t->integer('kind_of');
+        $t->integer('rank');
         $t->string('title');
     });
-    CursorNote::query()->pluck('id')->each(fn (int $id) => DB::table('cursor_kinds')->insert(['kind_of' => $id, 'title' => "kind {$id}"]));
+    CursorNote::query()->pluck('id')->each(fn (int $id) => DB::table('cursor_kinds')->insert(['kind_of' => $id, 'title' => "kind {$id}", 'rank' => 1]));
 
     $page = ListManager::cursorPaginate(
-        CursorNote::query()->select('cursor_notes.id', 'cursor_notes.title')
-            ->join('cursor_kinds', 'kind_of', '=', 'cursor_notes.id')->orderBy('cursor_kinds.title')->orderBy('id'),
+        $order(CursorNote::query()->select('cursor_notes.id', 'cursor_notes.title')
+            ->join('cursor_kinds', 'kind_of', '=', 'cursor_notes.id'))->orderBy('id'),
         20
     );
 
     expect(array_column($page->items(), 'title', 'id'))->toBe(CursorNote::query()->pluck('title', 'id')->all());
-});
+})->with([
+    'with its table' => [fn ($query) => $query->orderBy('cursor_kinds.title')],
+    'without its table' => [fn ($query) => $query->addSelect('cursor_kinds.rank')->orderBy('rank')],
+]);

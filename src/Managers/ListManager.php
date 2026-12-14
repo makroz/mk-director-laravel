@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Mk\Director\Managers;
 
+use Illuminate\Contracts\Database\Eloquent\Castable;
+use Illuminate\Contracts\Database\Eloquent\CastsAttributes;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -728,22 +730,21 @@ class ListManager
      * was a 500 when the page ended in one. Here a null goes where the
      * database puts it: above every value on PostgreSQL, below on the others.
      *
-     * An order by anything else than plain columns that end up with the
-     * primary key (an expression, an alias, `table.column`, a union) goes to
-     * Laravel's, as it is.
+     * An order `applySorting()` does not write (an expression, an alias,
+     * a column of a join, a union, no primary key) goes to Laravel's, as it is.
      */
     public static function cursorPaginate(Builder $query, int $perPage): CursorPaginator
     {
         $base = $query->getQuery();
         $key = $query->getModel()->getKeyName();
+        $sortable = self::sortable($query->getModel());
         $columns = array_column($base->orders ?? [], 'column');
         $aliases = implode(',', array_filter($base->getColumns(), is_string(...)));
 
         $own = ! $base->unions
             && count($columns) === count($base->orders ?? [])
             && in_array($key, $columns, true)
-            && collect($columns)->every(static fn ($column): bool => is_string($column)
-                && preg_match('/^\w+$/', $column)
+            && collect($columns)->every(static fn ($column): bool => in_array($column, $sortable, true)
                 && ! preg_match('/ as \W?'.preg_quote($column, '/').'\b/i', $aliases));
 
         if (! $own) {
@@ -795,6 +796,31 @@ class ListManager
             'cursorName' => 'cursor',
             'parameters' => $columns,
         ]);
+    }
+
+    /**
+     * What the cursor of a page carries of a row: what each column stores, as
+     * a native cast would move the next page (a date loses the fraction of its
+     * second, an `encrypted` text its ciphertext).
+     *
+     * 🔴 Anyone can read a cursor. A value an accessor or a cast of the app
+     * covers goes as the model shows it, even if the list then loses its place.
+     *
+     * @param  list<string>  $columns
+     * @return array<string, mixed>
+     */
+    public static function cursorRow(Model $row, array $columns): array
+    {
+        $values = $row->getRawOriginal();
+        foreach ($columns as $column) {
+            $column = Str::afterLast($column, '.');
+            $cast = Str::before($row->getCasts()[$column] ?? '', ':');
+            if ($row->hasAnyGetMutator($column) || is_subclass_of($cast, CastsAttributes::class) || is_subclass_of($cast, Castable::class)) {
+                $values[$column] = $row->getAttribute($column);
+            }
+        }
+
+        return $values;
     }
 
     protected static function applySearch(Request $request, Builder $query, array $searchable): Builder

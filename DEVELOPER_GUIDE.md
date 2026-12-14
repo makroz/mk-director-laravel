@@ -3960,14 +3960,17 @@ Controlada por `page` y `per_page` (o `cursor` en modo Cursor Pagination).
 `prev_cursor`, sin total; `next_cursor` va tal cual en `?cursor=`.
 
 - `afterList()` recibe en `$total` la cantidad de filas de la página: un cursor no cuenta nada. Los cursores salen de
-  lo que guarda la columna, así que el hook puede cambiar las filas, o sacarles el campo ordenado, sin mover la lista.
+  las filas como se leyeron, así que el hook puede cambiar las filas, o sacarles el campo ordenado, sin mover la lista.
 - Las filas sin valor en el campo ordenado salen igual, donde las pone la base: después de todo valor en PostgreSQL,
   antes en MySQL, MariaDB y SQLite (al revés con `desc`).
 - Un cursor vale para el `sort` con el que se hizo: al cambiar el orden se vuelve a pedir la primera página.
-- Un orden propio con una expresión, un alias o `tabla.columna` lo resuelve el `cursorPaginate()` de Laravel, que sí
-  pierde las filas sin valor.
-- 🔴 El cursor se lee: es base64. Si el módulo agrega un orden propio por un campo oculto (en `beforeSearch()`), su valor
-  sale ahí. `?sort=` no lo permite; el código del módulo, sí.
+- Un orden propio por otra cosa que los campos que ordenan (4.4: una expresión, un alias, la columna de un join) lo
+  resuelve el `cursorPaginate()` de Laravel, que sí pierde las filas sin valor.
+- 🔴 El cursor se lee: es base64, y lleva el valor del campo ordenado. `?sort=` no toma un campo oculto, pero sí lo
+  entregan dos cosas que hace el módulo: un orden propio por ese campo (en `beforeSearch()`), y taparlo recién en
+  `afterList()` o en el Resource. Un valor que el cliente no puede ver va en `$hidden`.
+- Con un accessor o un cast propio sobre el campo ordenado, el cursor lleva lo que muestra el modelo. Si eso no ordena
+  como la columna, la lista pierde o repite filas: no lo ofrezcas como orden en un listado por cursor.
 
 ### 4.2 Filtrado Dinámico
 Usa el parámetro `filter[columna][operador]=valor`.

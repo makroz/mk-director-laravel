@@ -25,11 +25,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   filas de la página.
 - **Ordenar por un campo que algunas filas tienen vacío perdía esas filas, o era un 500.** Salen donde las pone la base:
   después de todo valor en PostgreSQL, antes en las otras. Lo hace `ListManager::cursorPaginate()`, con los mismos cursores
-  que Laravel; un orden propio del módulo con una expresión, un alias o `tabla.columna` sigue en el `cursorPaginate()` de
-  Laravel.
-- Los cursores salen de lo que guarda la columna, y no de las filas que devuelve `afterList()` o cambia un plugin, ni del
-  cast o el accessor: un hook que tocaba o sacaba el campo ordenado rompía la lista, y ordenar por una fecha con
-  fracciones de segundo repetía filas.
+  que Laravel; un orden propio del módulo por otra cosa que los campos que ordenan (una expresión, un alias, la columna de
+  un join) sigue en el `cursorPaginate()` de Laravel.
+- Los cursores salen de las filas como se leyeron, y no de las que devuelve `afterList()` o cambia un plugin: un hook que
+  tocaba o sacaba el campo ordenado rompía la lista. Llevan lo que guarda la columna, sin el cast nativo: ordenar por una
+  fecha con fracciones de segundo repetía filas. Un valor que tapa un accessor o un cast propio sale tapado, como antes.
 - `BaseController::sendResponse()` no vuelve a armar la paginación si quien lo llama ya le pasa `pagination` en `$extra`.
 - Con `?cols=` sin el campo ordenado, el listado por cursor agrega ese campo al SELECT (aparece en la respuesta).
 - Un campo repetido en `?sort=` cuenta una sola vez.

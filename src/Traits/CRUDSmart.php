@@ -838,13 +838,14 @@ trait CRUDSmart
         // setExtraData directly (e.g. per-resource metadata) even when several
         // controllers share one service.
         //
-        // A cursor counts nothing: `$total` is then the rows of the page. Its cursors are taken here and from what the
-        // columns store: neither a row that afterList() or a plugin rewrote, nor a cast (it drops the fraction of a
-        // second, it decrypts) or an accessor, says where the next page starts.
+        // A cursor counts nothing: `$total` is then the rows of the page. Its cursors are taken here, from the rows as
+        // they were read: a row afterList() or a plugin rewrote no longer says where the next page starts.
         $total = method_exists($paginator, 'total') ? $paginator->total() : count($paginator->items());
         $cursors = $paginator instanceof CursorPaginator
             ? $this->extractPaginationMetadata((clone $paginator)->setCollection(
-                $paginator->getCollection()->toBase()->map(fn (Model $row) => $row->getRawOriginal())
+                $paginator->getCollection()->toBase()->map(
+                    fn (Model $row) => ListManager::cursorRow($row, $paginator->getOptions()['parameters'])
+                )
             ))
             : null;
         $afterListHook = method_exists($this, 'afterList')
