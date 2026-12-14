@@ -3956,6 +3956,22 @@ Tanto para **Next.js** como para **React Native**, el consumo de listas es estan
 ### 4.1 Paginación
 Controlada por `page` y `per_page` (o `cursor` en modo Cursor Pagination).
 
+**Por cursor** (`'features' => ['pagination_type' => 'cursor']`): la respuesta trae `per_page`, `next_cursor` y
+`prev_cursor`, sin total; `next_cursor` va tal cual en `?cursor=`.
+
+- `afterList()` recibe en `$total` la cantidad de filas de la página: un cursor no cuenta nada. Los cursores salen de
+  las filas como se leyeron, así que el hook puede cambiar las filas, o sacarles el campo ordenado, sin mover la lista.
+- Las filas sin valor en el campo ordenado salen igual, donde las pone la base: después de todo valor en PostgreSQL,
+  antes en MySQL, MariaDB y SQLite (al revés con `desc`).
+- Un cursor vale para el `sort` con el que se hizo: al cambiar el orden se vuelve a pedir la primera página.
+- Un orden propio por otra cosa que los campos que ordenan (4.4: una expresión, un alias, la columna de un join) lo
+  resuelve el `cursorPaginate()` de Laravel, que sí pierde las filas sin valor.
+- 🔴 El cursor se lee: es base64, y lleva el valor del campo ordenado. `?sort=` no toma un campo oculto, pero sí lo
+  entregan dos cosas que hace el módulo: un orden propio por ese campo (en `beforeSearch()`), y taparlo recién en
+  `afterList()` o en el Resource. Un valor que el cliente no puede ver va en `$hidden`.
+- Con un accessor o un cast propio sobre el campo ordenado, el cursor lleva lo que muestra el modelo. Si eso no ordena
+  como la columna, la lista pierde o repite filas: no lo ofrezcas como orden en un listado por cursor.
+
 ### 4.2 Filtrado Dinámico
 Usa el parámetro `filter[columna][operador]=valor`.
 - **Filtro exacto**: `/api/surveys?filter[status]=A`
@@ -4047,9 +4063,13 @@ Realiza una búsqueda tipo "LIKE" en todos los campos definidos en la configurac
 - Ejemplo: `/api/surveys?q=encuesta`
 
 ### 4.4 Ordenamiento (`sort`)
-- **Ascendente**: `?sort=title`
+- **Ascendente**: `?sort=title&dir=asc` (sin `dir`, el orden es descendente)
 - **Descendente**: `?sort=-title`
-- **Múltiple**: `?sort=-created_at,title`
+- **Múltiple**: `?sort=-created_at,title&dir=asc`
+
+Ordenan los campos de `$fillable`, la clave, `created_at` y `updated_at`. Un campo oculto (`$hidden`, o fuera de
+`$visible`) o `hashed` no ordena: se ignora, como uno que no existe. Su valor saldría en el cursor, y el orden solo ya dice
+qué fila lo tiene mayor.
 
 ---
 

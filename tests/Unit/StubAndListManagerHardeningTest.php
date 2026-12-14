@@ -165,16 +165,15 @@ describe('LAR-13 — ListManager uses $model->getKeyName() instead of literal \'
         );
     });
 
-    test('applySorting() allowed-columns merge uses getKeyName()', function () use ($listManager): void {
-        // $allowed = array_merge($model->getFillable(), ['id', 'created_at', 'updated_at']);
-        // must include $model->getKeyName() instead of literal 'id'.
-        // We pin that getKeyName() appears in the applySorting body.
+    test('sortable() allowed-columns merge uses getKeyName()', function () use ($listManager): void {
+        // What `?sort=` takes comes from ListManager::sortable(), which must
+        // include $model->getKeyName() instead of a literal 'id'.
         $hasGetKeyNameInSortingMerge = (bool) preg_match(
-            '/function applySorting[\s\S]{0,2000}array_merge[\s\S]{0,500}getKeyName/s',
+            '/function sortable[\s\S]{0,2000}array_merge[\s\S]{0,500}getKeyName/s',
             $listManager
         );
         expect($hasGetKeyNameInSortingMerge)->toBeTrue(
-            'ListManager::applySorting() allowed-columns merge must include $model->getKeyName()'
+            'ListManager::sortable() allowed-columns merge must include $model->getKeyName()'
         );
     });
 });

@@ -12,6 +12,7 @@ use Illuminate\Routing\Middleware\ThrottleRequests;
 use Illuminate\Routing\Middleware\ThrottleRequestsWithRedis;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Mk\Director\Managers\ListManager;
 use Throwable;
 
 /**
@@ -261,9 +262,7 @@ final class ScreenRunner
         }
 
         if ($model !== null && $on('sorting')) {
-            // What `ListManager::applySorting()` accepts.
-            $sortable = [...$model->getFillable(), $model->getKeyName(), 'created_at', 'updated_at'];
-            foreach (array_intersect($filters, $sortable) as $column) {
+            foreach (array_intersect($filters, ListManager::sortable($model)) as $column) {
                 $out[] = ['sort', $column, ['sort' => $column]];
             }
         }

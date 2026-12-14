@@ -125,7 +125,11 @@ abstract class BaseController extends LaravelController
             // $extra keys win on conflict (merge order: pagination group
             // defaults, then $extra — so caller can override the entire
             // `pagination` sub-object by passing `'pagination' => [...]`).
-            $extra = array_merge(['pagination' => $this->extractPaginationMetadata($result)], $extra);
+            // Given, it is not worked out: the cursors of a page would be read
+            // from rows a hook may have left without the sorted column.
+            if (! isset($extra['pagination'])) {
+                $extra = array_merge(['pagination' => $this->extractPaginationMetadata($result)], $extra);
+            }
         } elseif ($paginadorDelResource !== null) {
             // `resolve()` devuelve los items ya pasados por el Resource que eligió el
             // controller, planos. NO se usa `autoTransform()`: pisaría esa elección
