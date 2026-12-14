@@ -519,7 +519,7 @@ class ListManager
     protected static function sanitizeSortState(string $sort, Model $model, string $dir = 'asc'): string
     {
         $fields = explode(',', $sort);
-        $allowed = array_merge($model->getFillable(), [$model->getKeyName(), 'created_at', 'updated_at']);
+        $allowed = self::sortable($model);
         $unprefixedDesc = strtolower(trim($dir)) !== 'asc';
 
         $clean = [];
@@ -728,21 +728,22 @@ class ListManager
      * was a 500 when the page ended in one. Here a null goes where the
      * database puts it: above every value on PostgreSQL, below on the others.
      *
-     * An order `applySorting()` does not write (an expression, an alias,
-     * a column of a join, a union, no primary key) goes to Laravel's, as it is.
+     * An order by anything else than plain columns that end up with the
+     * primary key (an expression, an alias, `table.column`, a union) goes to
+     * Laravel's, as it is.
      */
     public static function cursorPaginate(Builder $query, int $perPage): CursorPaginator
     {
         $base = $query->getQuery();
         $key = $query->getModel()->getKeyName();
-        $sortable = self::sortable($query->getModel());
         $columns = array_column($base->orders ?? [], 'column');
         $aliases = implode(',', array_filter($base->getColumns(), is_string(...)));
 
         $own = ! $base->unions
             && count($columns) === count($base->orders ?? [])
             && in_array($key, $columns, true)
-            && collect($columns)->every(static fn ($column): bool => in_array($column, $sortable, true)
+            && collect($columns)->every(static fn ($column): bool => is_string($column)
+                && preg_match('/^\w+$/', $column)
                 && ! preg_match('/ as \W?'.preg_quote($column, '/').'\b/i', $aliases));
 
         if (! $own) {

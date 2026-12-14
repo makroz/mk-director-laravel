@@ -3959,13 +3959,15 @@ Controlada por `page` y `per_page` (o `cursor` en modo Cursor Pagination).
 **Por cursor** (`'features' => ['pagination_type' => 'cursor']`): la respuesta trae `per_page`, `next_cursor` y
 `prev_cursor`, sin total; `next_cursor` va tal cual en `?cursor=`.
 
-- `afterList()` recibe en `$total` la cantidad de filas de la página: un cursor no cuenta nada. Los cursores salen de las
-  filas leídas, así que el hook puede cambiarlas sin mover la lista.
+- `afterList()` recibe en `$total` la cantidad de filas de la página: un cursor no cuenta nada. Los cursores salen de
+  lo que guarda la columna, así que el hook puede cambiar las filas, o sacarles el campo ordenado, sin mover la lista.
 - Las filas sin valor en el campo ordenado salen igual, donde las pone la base: después de todo valor en PostgreSQL,
   antes en MySQL, MariaDB y SQLite (al revés con `desc`).
 - Un cursor vale para el `sort` con el que se hizo: al cambiar el orden se vuelve a pedir la primera página.
-- Un orden propio con una expresión, un alias o la columna de un join lo resuelve el `cursorPaginate()` de Laravel, que sí
+- Un orden propio con una expresión, un alias o `tabla.columna` lo resuelve el `cursorPaginate()` de Laravel, que sí
   pierde las filas sin valor.
+- 🔴 El cursor se lee: es base64. Si el módulo agrega un orden propio por un campo oculto (en `beforeSearch()`), su valor
+  sale ahí. `?sort=` no lo permite; el código del módulo, sí.
 
 ### 4.2 Filtrado Dinámico
 Usa el parámetro `filter[columna][operador]=valor`.

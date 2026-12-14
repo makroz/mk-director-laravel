@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
+use Illuminate\Http\Resources\Json\JsonResource;
 use Illuminate\Pagination\Cursor;
 use Illuminate\Pagination\PaginationState;
 use Illuminate\Support\Facades\DB;
@@ -29,28 +30,35 @@ class CursorNote extends Model
 {
     protected $table = 'cursor_notes';
 
-    protected $fillable = ['title', 'priority', 'secret', 'pin', 'note'];
+    protected $fillable = ['title', 'priority', 'secret', 'pin', 'note', 'seen_at', 'code'];
 
     protected $hidden = ['secret'];
 
     // `note` is neither hidden nor listed here, so it is in no answer.
-    protected $visible = ['id', 'title', 'priority', 'pin', 'secret'];
+    protected $visible = ['id', 'title', 'priority', 'pin', 'secret', 'seen_at', 'code'];
 
-    protected $casts = ['pin' => 'hashed'];
+    protected $casts = ['pin' => 'hashed', 'seen_at' => 'datetime'];
 
     public $timestamps = false;
+
+    public function getCodeAttribute(?string $code): string
+    {
+        return 'same';
+    }
 }
 
 class CursorNoteService extends MkModuleService
 {
     public static array $totals = [];
 
+    public static ?Closure $row = null;
+
     public function afterList(Request $request, $data, int $total)
     {
         self::$totals[] = $total;
 
         // A module that decorates its rows: the cursor still has to carry what the row stores.
-        return array_map(fn (Model $row) => $row->forceFill(['title' => 'Shown', 'priority' => 99]), $data);
+        return array_map(self::$row ?? fn (Model $row) => $row->forceFill(['title' => 'Shown', 'priority' => 99]), $data);
     }
 }
 
@@ -74,6 +82,7 @@ class PagedNoteController extends SmartController
 beforeEach(function () {
     $this->bootHttpApp(CursorNote::class, ['tenant' => ['enabled' => false]]);
     CursorNoteService::$totals = [];
+    CursorNoteService::$row = null;
     // What PaginationServiceProvider does in an app: without it the request's cursor is never read.
     PaginationState::resolveUsing(app());
     app()->instance('request', Request::create('/'));
@@ -85,11 +94,15 @@ beforeEach(function () {
         $t->string('secret')->nullable();
         $t->string('pin')->nullable();
         $t->string('note')->nullable();
+        $t->string('seen_at');
+        $t->string('code');
+        $t->string('extra')->nullable();
     });
     // Ties on every column but the key, and rows without a priority at both ends of the key.
     foreach ([null, 2, 1, null, 2, 3, null, 1] as $i => $priority) {
         DB::table('cursor_notes')->insert([
             'title' => $i % 2 ? 'b' : 'a', 'priority' => $priority, 'secret' => "s{$i}", 'pin' => "hash{$i}", 'note' => "n{$i}",
+            'seen_at' => "2026-01-01 10:00:00.{$i}00000", 'code' => "c{$i}",
         ]);
     }
 
@@ -167,7 +180,39 @@ test('a list by cursor goes through every row once, the ones without a value too
     'sort=priority,-title&dir=asc',
     'sort=title,-priority&dir=asc',
     'sort=-priority,title&dir=asc',
+    // What the column stores and not what the model answers: the fraction of a second, the value under an accessor.
+    'sort=seen_at&dir=asc',
+    'sort=seen_at&dir=desc',
+    'sort=code&dir=asc',
 ]);
+
+test('a hook may answer rows without the sorted field', function (Closure $row) {
+    CursorNoteService::$row = $row;
+    // As an app does: a warning is a 500.
+    set_error_handler(fn (int $level, string $message) => throw new ErrorException($message));
+    try {
+        $body = cursorNotes('sort=priority&dir=desc&per_page=2');
+    } finally {
+        restore_error_handler();
+    }
+
+    expect($body['data'])->toHaveCount(2)
+        ->and(cursorPayload($body['__extraData']['pagination']['next_cursor'])['priority'])->toBe(2);
+})->with([
+    'objects' => [fn (Model $row) => (object) ['id' => $row->id]],
+    'resources' => [fn (Model $row) => new JsonResource(['id' => $row->id])],
+]);
+
+test('an order the module adds by a field the client cannot sort by keeps the rows without a value', function () {
+    $ids = [];
+    do {
+        $page = ListManager::cursorPaginate(CursorNote::query()->orderBy('extra')->orderBy('priority')->orderBy('id'), 3);
+        array_push($ids, ...array_column($page->items(), 'id'));
+        request()->query->set('cursor', $page->nextCursor()?->encode());
+    } while ($page->hasMorePages() && count($ids) < 20);
+
+    expect($ids)->toBe([1, 4, 7, 3, 8, 2, 5, 6]);
+});
 
 test('a cursor carries every sorted column, also when the client does not ask for it', function () {
     [$pages] = walkCursorNotes('cols=title&sort=priority&dir=asc&per_page=3');
@@ -200,6 +245,12 @@ test('a hidden or a hashed field does not sort, so its value never goes out in a
         ->and(array_column(cursorNotes("sort={$field}&dir=asc", 'paged-notes')['data'], 'id'))->toBe([8, 7, 6, 5, 4, 3, 2, 1]);
 })->with(['secret', 'pin', 'note']);
 
+test('a saved sort keeps only the fields that sort', function () {
+    $saved = Closure::bind(fn () => self::sanitizeSortState('secret,-title,pin', new CursorNote), null, ListManager::class);
+
+    expect($saved())->toBe('-title');
+});
+
 test('a field repeated in sort counts once', function () {
     $repeated = 'sort=title'.str_repeat(',title', 900).'&dir=asc&per_page=3';
 
@@ -219,3 +270,19 @@ test('an order the list does not write itself goes on with the paginator of Lara
     'an alias' => [fn ($query) => $query->select('id')->selectRaw("(case title when 'a' then 'z' else 'y' end) as title")->orderBy('title')->orderBy('id'), [2, 4, 6, 8, 1, 3, 5, 7]],
     'a column with its table' => [fn ($query) => $query->orderBy('cursor_notes.title')->orderBy('id'), [1, 3, 5, 7, 2, 4, 6, 8]],
 ]);
+
+test('an order by a column of a join leaves the field of the same name as it is', function () {
+    Schema::create('cursor_kinds', function ($t) {
+        $t->integer('kind_of');
+        $t->string('title');
+    });
+    CursorNote::query()->pluck('id')->each(fn (int $id) => DB::table('cursor_kinds')->insert(['kind_of' => $id, 'title' => "kind {$id}"]));
+
+    $page = ListManager::cursorPaginate(
+        CursorNote::query()->select('cursor_notes.id', 'cursor_notes.title')
+            ->join('cursor_kinds', 'kind_of', '=', 'cursor_notes.id')->orderBy('cursor_kinds.title')->orderBy('id'),
+        20
+    );
+
+    expect(array_column($page->items(), 'title', 'id'))->toBe(CursorNote::query()->pluck('title', 'id')->all());
+});
