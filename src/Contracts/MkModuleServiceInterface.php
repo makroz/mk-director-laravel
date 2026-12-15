@@ -80,6 +80,9 @@ interface MkModuleServiceInterface
      * de setExtraData(). Si no se sobreescribe, retorna el mismo $data
      * sin tocar (passthrough).
      *
+     * Una fila puede ser un modelo o un array. El modelo sale por su
+     * `apiResource`; el array sale como está, sin Resource.
+     *
      * `$total`: todas las filas del listado. Un listado por cursor no las
      * cuenta: son las de la página.
      */

@@ -12,6 +12,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > `canMk()`**, y no avisa. El cableado correcto (`path repository` con symlink)
 > está en `docs/guides/ARRANQUE.md` del monorepo.
 
+## [UNRELEASED] — `afterList()` puede devolver filas como arrays
+
+### Fixed
+
+- **Un `afterList()` que devolvía arrays en vez de modelos era un 500** (`property_exists()` sobre un array, en
+  `BaseController::autoTransform()`). Ahora esas filas salen tal como las armó el hook. Se pueden mezclar con modelos
+  (una fila de totales, por ejemplo): cada modelo, suelto o adentro de una fila, sigue saliendo por su `apiResource`.
+  Una fila que es un array no pasa por ningún Resource: los campos que salen los decide quien la arma.
+
 ## [UNRELEASED] — Los listados por cursor andan, y `?sort=` no entrega campos ocultos
 
 ### Fixed

@@ -334,6 +334,12 @@ abstract class BaseController extends LaravelController
         }
 
         if ($data instanceof \Illuminate\Support\Collection || $data instanceof \Illuminate\Pagination\LengthAwarePaginator) {
+            // `afterList()` may answer arrays, alone or next to models (a totals row). They have no
+            // `apiResource` to look for: they go out as they are, and each model through its own.
+            if ($data->contains(fn ($row) => ! is_object($row))) {
+                return $data->map(fn ($row) => $this->autoTransform($row));
+            }
+
             $first = $data->first();
             if ($first && property_exists($first, 'apiResource') && $first->apiResource !== null) {
                 return $first->apiResource::collection($data);
