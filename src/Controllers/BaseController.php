@@ -335,7 +335,17 @@ abstract class BaseController extends LaravelController
 
         if ($data instanceof \Illuminate\Support\Collection || $data instanceof \Illuminate\Pagination\LengthAwarePaginator) {
             $first = $data->first();
-            if ($first && property_exists($first, 'apiResource') && $first->apiResource !== null) {
+            $hasResource = is_object($first) && property_exists($first, 'apiResource') && $first->apiResource !== null;
+
+            // `afterList()` may answer arrays, alone or next to models (a totals row): an array goes out as it is and
+            // each model through its own Resource. A collection that starts with anything else is no list of rows.
+            if (($hasResource || ($first && is_array($first))) && $data->contains(fn ($row) => is_array($row))) {
+                return $this->mapRows($data, fn ($row) => is_array($row) || $row instanceof \Illuminate\Database\Eloquent\Model
+                    ? $this->autoTransform($row)
+                    : $row);
+            }
+
+            if ($hasResource) {
                 return $first->apiResource::collection($data);
             }
         }
@@ -358,6 +368,17 @@ abstract class BaseController extends LaravelController
         }
 
         return $data;
+    }
+
+    /**
+     * Rows one by one, numbered again when their keys are numbers, as a ResourceCollection does: with the gaps a
+     * `filter()` leaves, `data` would be a JSON object and not a list.
+     */
+    protected function mapRows($rows, callable $transform): Collection
+    {
+        $mapped = $rows->map($transform);
+
+        return $mapped->keys()->every(fn ($key) => is_int($key)) ? $mapped->values() : $mapped;
     }
 
     /**
