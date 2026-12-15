@@ -197,3 +197,19 @@ test('with the Resource picked by the controller, array rows go out as they are 
     ArrayRowNoteService::$rows = fn (array $rows) => array_map(fn (Model $row) => ['total' => $row->id * 10], $rows);
     expect(arrayRowNotes('controller-resource')['data'])->toBe([['total' => 10], ['total' => 20]]);
 });
+
+test('array rows left with gaps by a filter go out as a list, and text keys stay', function (string $path, array $model) {
+    ArrayRowNoteService::$rows = fn (array $rows) => collect($rows)
+        ->filter(fn (Model $row) => $row->id !== 1)
+        ->map(fn (Model $row) => ['total' => $row->id * 10]);
+    expect(arrayRowNotes($path)['data'])->toBe([['total' => 20]]);
+
+    ArrayRowNoteService::$rows = fn (array $rows) => [1 => $rows[1], 3 => ['total' => 5]];
+    expect(arrayRowNotes($path)['data'])->toBe([$model, ['total' => 5]]);
+
+    ArrayRowNoteService::$rows = fn (array $rows) => ['first' => $rows[1], 'sum' => ['total' => 5]];
+    expect(arrayRowNotes($path)['data'])->toBe(['first' => $model, 'sum' => ['total' => 5]]);
+})->with([
+    'Resource of the model' => ['paged', ['id' => 2, 'shown' => 'B']],
+    'Resource of the controller' => ['controller-resource', ['own' => 2]],
+]);

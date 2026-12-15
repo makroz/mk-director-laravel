@@ -81,8 +81,9 @@ interface MkModuleServiceInterface
      * sin tocar (passthrough).
      *
      * Una fila puede ser un modelo o un array. El modelo sale por su
-     * Resource; el array sale como está, sin Resource. Si sacás filas,
-     * devolvé una lista (`array_values()`): con huecos, `data` es un objeto.
+     * Resource; el array sale como está, sin Resource. Los huecos que deja
+     * un `filter()` se renumeran, salvo si la primera fila es un modelo sin
+     * Resource: ahí devolvé una lista (`array_values()`).
      *
      * `$total`: todas las filas del listado. Un listado por cursor no las
      * cuenta: son las de la página.
