@@ -1517,6 +1517,11 @@ trait CRUDSmart
                 return new $resourceClass($data);
             }
 
+            // `afterList()` may answer arrays: they go out as they are, as in the canonical path.
+            if ($data instanceof Collection && $data->contains(fn ($row) => is_array($row))) {
+                return $data->map(fn ($row) => is_array($row) ? $this->autoTransform($row) : new $resourceClass($row));
+            }
+
             // Collection or Paginator wrappers
             if ($data instanceof Collection ||
                 $data instanceof Paginator ||

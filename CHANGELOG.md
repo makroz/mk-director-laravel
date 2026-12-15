@@ -18,8 +18,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Un `afterList()` que devolvía arrays en vez de modelos era un 500** (`property_exists()` sobre un array, en
   `BaseController::autoTransform()`). Ahora esas filas salen tal como las armó el hook. Se pueden mezclar con modelos
-  (una fila de totales, por ejemplo): cada modelo, suelto o adentro de una fila, sigue saliendo por su `apiResource`.
-  Una fila que es un array no pasa por ningún Resource: los campos que salen los decide quien la arma.
+  (una fila de totales, por ejemplo): cada modelo sigue saliendo por su `apiResource`, también el que es un valor directo
+  de una fila. Vale igual con el Resource puesto en el controller (`$mkConfig['resource']`).
+
+**⚠️ Una fila que es un array no pasa por ningún Resource**, tampoco por uno que supiera leer arrays: los campos que salen
+los decide quien la arma.
 
 ## [UNRELEASED] — Los listados por cursor andan, y `?sort=` no entrega campos ocultos
 

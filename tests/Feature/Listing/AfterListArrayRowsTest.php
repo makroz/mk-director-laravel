@@ -30,6 +30,14 @@ class ArrayRowNoteResource extends JsonResource
     }
 }
 
+class ArrayRowNoteOwnResource extends JsonResource
+{
+    public function toArray(Request $request): array
+    {
+        return ['own' => $this->id];
+    }
+}
+
 class ArrayRowNote extends Model
 {
     public $apiResource = ArrayRowNoteResource::class;
@@ -60,6 +68,27 @@ class ArrayRowNoteController extends SmartController
     ];
 }
 
+/** The Resource picked by the controller, as `mk:module` generates it. */
+class ArrayRowNoteControllerResourceController extends SmartController
+{
+    protected array $mkConfig = [
+        'model' => ArrayRowNote::class,
+        'service' => ArrayRowNoteService::class,
+        'resource' => ArrayRowNoteOwnResource::class,
+        'features' => ['pagination_type' => 'length_aware', 'auto_cache' => false],
+    ];
+}
+
+class ArrayRowNotePayloadController extends SmartController
+{
+    public static ?Closure $payload = null;
+
+    public function index(Request $request)
+    {
+        return $this->sendResponse((self::$payload)());
+    }
+}
+
 class ArrayRowNoteCursorController extends SmartController
 {
     protected array $mkConfig = [
@@ -83,6 +112,8 @@ beforeEach(function () {
 
     Route::middleware(['api'])->group(function () {
         Route::get('api/paged', [ArrayRowNoteController::class, 'index']);
+        Route::get('api/payload', [ArrayRowNotePayloadController::class, 'index']);
+        Route::get('api/controller-resource', [ArrayRowNoteControllerResourceController::class, 'index']);
         Route::get('api/cursor', [ArrayRowNoteCursorController::class, 'index']);
     });
 });
@@ -140,4 +171,29 @@ test('a model next to or inside an array row still goes out through its Resource
 
 test('rows that stay models keep going out through their Resource', function () {
     expect(arrayRowNotes('paged')['data'])->toBe([['id' => 1, 'shown' => 'A'], ['id' => 2, 'shown' => 'B']]);
+});
+
+test('a keyed collection that is not a list of rows goes out as it always did', function () {
+    ArrayRowNotePayloadController::$payload = fn () => collect([
+        'token' => 't',
+        'filters' => ['q' => 'a'],
+        'user' => ArrayRowNote::find(1),
+        'page' => ArrayRowNote::query()->orderBy('id')->simplePaginate(2),
+    ]);
+
+    $data = arrayRowNotes('payload')['data'];
+
+    expect($data['user'])->toBe(['id' => 1, 'title' => 'a'])
+        ->and($data['filters'])->toBe(['q' => 'a'])
+        ->and($data['page'])->toMatchArray(['current_page' => 1, 'per_page' => 2]);
+});
+
+test('with the Resource picked by the controller, array rows go out as they are and models through it', function () {
+    expect(arrayRowNotes('controller-resource')['data'])->toBe([['own' => 1], ['own' => 2]]);
+
+    ArrayRowNoteService::$rows = fn (array $rows) => [...$rows, ['summary' => true, 'count' => 2]];
+    expect(arrayRowNotes('controller-resource')['data'])->toBe([['own' => 1], ['own' => 2], ['summary' => true, 'count' => 2]]);
+
+    ArrayRowNoteService::$rows = fn (array $rows) => array_map(fn (Model $row) => ['total' => $row->id * 10], $rows);
+    expect(arrayRowNotes('controller-resource')['data'])->toBe([['total' => 10], ['total' => 20]]);
 });
