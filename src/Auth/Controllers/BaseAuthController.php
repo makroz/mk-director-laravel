@@ -4,15 +4,18 @@ declare(strict_types=1);
 
 namespace Mk\Director\Auth\Controllers;
 
+use Closure;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\Exceptions\ThrottleRequestsException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
@@ -779,6 +782,13 @@ abstract class BaseAuthController extends BaseController
             ->where($loginField, $credentials[$loginField])
             ->first();
 
+        // Genera token (Sanctum v4 formato: random 64-char string).
+        //
+        // [SECURITY] El hash se paga ANTES de saber si la cuenta existe: pagado
+        // sólo para una cuenta real, el reloj la delataba.
+        $token = bin2hex(random_bytes(32));
+        $tokenHash = Hash::make($token);
+
         // Anti-enumeración: si no existe o no es válido, retornar OK sin hacer nada.
         if (! $user
             || $user->getAuthScope() !== $scope
@@ -790,14 +800,11 @@ abstract class BaseAuthController extends BaseController
             );
         }
 
-        // Genera token (Sanctum v4 formato: random 64-char string).
-        $token = bin2hex(random_bytes(32));
-
         if (Schema::hasTable($table)) {
             DB::table($table)->updateOrInsert(
                 [$loginField => $credentials[$loginField]],
                 [
-                    'token' => Hash::make($token),
+                    'token' => $tokenHash,
                     'created_at' => now(),
                 ],
             );
@@ -856,8 +863,12 @@ abstract class BaseAuthController extends BaseController
             ->where($loginField, $data[$loginField])
             ->first();
 
+        // [SECURITY] El `check` corre también sin registro: si no, el reloj dice
+        // qué cuentas pidieron un reset.
+        $tokenMatches = Hash::check($data['token'], $record->token ?? $this->dummyPasswordHash());
+
         if (! $record
-            || ! Hash::check($data['token'], $record->token)
+            || ! $tokenMatches
             || (time() - strtotime((string) $record->created_at)) > $tokenTtlSeconds
         ) {
             return $this->sendError('Token inválido o expirado.', [], 422, 'ERR_VALIDATION');
@@ -905,6 +916,11 @@ abstract class BaseAuthController extends BaseController
      * Cambia la contraseña del user autenticado verificando la contraseña actual
      * + opcionalmente invalida todos los tokens (config `password_change.revoke_other_sessions`,
      * default true).
+     *
+     * [SECURITY] Con un tope de intentos por CUENTA (`rate_limits.password_change`):
+     * sin él, quien tiene un token robado adivina la clave actual sin freno y se
+     * queda con la cuenta. Vive acá y no en la ruta para que cubra también a los
+     * scopes ya generados. Responde el mismo 429 que las rutas con `throttle:`.
      */
     #[Ability('{scope}.auth.password-change', 'Cambiar contraseña del usuario autenticado en {scope}')]
     public function changePassword(Request $request): JsonResponse
@@ -914,6 +930,8 @@ abstract class BaseAuthController extends BaseController
         if (! $user instanceof Authenticatable) {
             return $this->sendError('No autenticado.', [], 401, 'ERR_UNAUTHENTICATED');
         }
+
+        $this->throttlePasswordChange($user);
 
         $data = $request->validate([
             'current_password' => ['required', 'string'],
@@ -1131,6 +1149,8 @@ abstract class BaseAuthController extends BaseController
             || $user->getAuthScope() !== $scope
             || ! $this->userHasValidStatus($user)
         ) {
+            $this->spendPasswordHash();
+
             return $genericOk();
         }
 
@@ -1138,6 +1158,8 @@ abstract class BaseAuthController extends BaseController
 
         // Throttle silencioso: no filtra que la cuenta existe (no 429 acá).
         if ($this->emailOtpService()->isRequestThrottled($scope, 'password_reset', $identifier)) {
+            $this->spendPasswordHash();
+
             return $genericOk();
         }
 
@@ -1166,9 +1188,11 @@ abstract class BaseAuthController extends BaseController
      * reset: cerrar sesión en todos lados). `verify()` es la única fuente del
      * veredicto; este método solo mapea a HTTP.
      *
-     * [SECURITY] Anti-enumeración + anti-oracle: un user inexistente/ inválido
-     * colapsa al MISMO 422 genérico que un código incorrecto — no revela si la
-     * cuenta existe ni si tenía un código activo.
+     * [SECURITY] Anti-enumeración + anti-oracle: un user inexistente o inválido,
+     * un código incorrecto, uno vencido y uno bloqueado por intentos dan el MISMO
+     * 422, con el mismo mensaje y el mismo costo de hash. El 410 y el 423 de
+     * `confirmPasswordCode()` acá no existen: sólo una cuenta real puede tener un
+     * código vencido o bloqueado, así que la delataban.
      */
     #[Ability('{scope}.auth.password-reset-code-confirm', 'Confirmar código de reset y cambiar contraseña en {scope}')]
     public function confirmPasswordResetCode(Request $request): JsonResponse
@@ -1185,8 +1209,8 @@ abstract class BaseAuthController extends BaseController
         ]);
 
         $invalid = fn (): JsonResponse => $this->sendError(
-            'Código inválido.',
-            ['code' => ['Código inválido.']],
+            'Código inválido o expirado. Revise el código o solicite uno nuevo.',
+            ['code' => ['Código inválido o expirado. Revise el código o solicite uno nuevo.']],
             422,
             'ERR_VALIDATION',
         );
@@ -1200,6 +1224,8 @@ abstract class BaseAuthController extends BaseController
             || $user->getAuthScope() !== $scope
             || ! $this->userHasValidStatus($user)
         ) {
+            $this->spendPasswordHash();
+
             return $invalid();
         }
 
@@ -1207,21 +1233,12 @@ abstract class BaseAuthController extends BaseController
         $verdict = $this->emailOtpService()->verify($scope, 'password_reset', $identifier, $data['code']);
 
         if ($verdict !== OtpVerifyResult::Confirmed) {
-            return match ($verdict) {
-                OtpVerifyResult::Expired => $this->sendError(
-                    'Código expirado.',
-                    [],
-                    410,
-                    'ERR_CODE_EXPIRED',
-                ),
-                OtpVerifyResult::Locked => $this->sendError(
-                    'Demasiados intentos. Solicite un nuevo código.',
-                    [],
-                    423,
-                    'ERR_CODE_LOCKED',
-                ),
-                default => $invalid(),
-            };
+            // `Invalid` ya comparó el código; los demás veredictos no.
+            if ($verdict !== OtpVerifyResult::Invalid) {
+                $this->spendPasswordHash();
+            }
+
+            return $invalid();
         }
 
         DB::transaction(function () use ($user, $data) {
@@ -2707,48 +2724,75 @@ abstract class BaseAuthController extends BaseController
      */
     protected function acceptTwoFactorCode(Authenticatable $user, string $code): bool
     {
-        $secret = $this->twoFactorAttribute($user, 'two_factor_secret');
-        if (! is_string($secret) || trim($secret) === '') {
-            return false;
-        }
+        return $this->withLockedUser($user, function () use ($user, $code): bool {
+            $secret = $this->twoFactorAttribute($user, 'two_factor_secret');
+            if (! is_string($secret) || trim($secret) === '') {
+                return false;
+            }
 
-        $lastStep = $this->twoFactorAttribute($user, 'two_factor_last_step');
-        $step = $this->totpService()->verify(
-            $secret,
-            trim($code),
-            $lastStep === null ? null : (int) $lastStep,
-        );
+            $lastStep = $this->twoFactorAttribute($user, 'two_factor_last_step');
+            $step = $this->totpService()->verify(
+                $secret,
+                trim($code),
+                $lastStep === null ? null : (int) $lastStep,
+            );
 
-        if ($step === null) {
-            return false;
-        }
+            if ($step === null) {
+                return false;
+            }
 
-        $user->setAttribute('two_factor_last_step', $step);
-        $user->save();
+            $user->setAttribute('two_factor_last_step', $step);
+            $user->save();
 
-        return true;
+            return true;
+        });
     }
 
     /**
      * Gasta un código de recuperación. La lista se guarda sin el que se usó
-     * ANTES de emitir la sesión: si se guardara después, dos requests con el
-     * mismo código entrarían las dos.
+     * ANTES de emitir la sesión y con la fila bloqueada: si no, dos requests con
+     * el mismo código entrarían las dos.
      */
     protected function consumeTwoFactorRecoveryCode(Authenticatable $user, string $candidate): bool
     {
-        $remaining = $this->totpService()->consumeRecoveryCode(
-            $this->twoFactorRecoveryHashes($user),
-            trim($candidate),
-        );
+        return $this->withLockedUser($user, function () use ($user, $candidate): bool {
+            $remaining = $this->totpService()->consumeRecoveryCode(
+                $this->twoFactorRecoveryHashes($user),
+                trim($candidate),
+            );
 
-        if ($remaining === null) {
-            return false;
-        }
+            if ($remaining === null) {
+                return false;
+            }
 
-        $user->setAttribute('two_factor_recovery_codes', $remaining);
-        $user->save();
+            $user->setAttribute('two_factor_recovery_codes', $remaining);
+            $user->save();
 
-        return true;
+            return true;
+        });
+    }
+
+    /**
+     * Corre `$step` con la fila del usuario bloqueada y `$user` recién releído.
+     *
+     * 🔴 Una prueba del segundo factor sirve UNA vez. Con lo que el request leyó
+     * al entrar, dos POST simultáneos ven los dos el código sin gastar y entran
+     * los dos: hay que decidir sobre la fila bloqueada, no sobre la copia.
+     *
+     * @param  Closure(): bool  $step
+     */
+    protected function withLockedUser(Authenticatable $user, Closure $step): bool
+    {
+        return $user->getConnection()->transaction(function () use ($user, $step): bool {
+            $row = $user->newQueryWithoutScopes()->lockForUpdate()->find($user->getKey());
+            if ($row === null) {
+                return false;
+            }
+
+            $user->setRawAttributes($row->getAttributes(), true);
+
+            return $step();
+        });
     }
 
     /**
@@ -2913,6 +2957,39 @@ abstract class BaseAuthController extends BaseController
     protected function revokeOtherTokens(Authenticatable $user): void
     {
         TokenIssuer::revokeOtherTokens($user, $user);
+    }
+
+    /**
+     * Cuenta un pedido de cambio de contraseña de la cuenta, y pasado el tope lo
+     * corta con el 429 del `throttle:` de Laravel.
+     *
+     * 🔴 Se cuenta ANTES de mirar la clave y se decide con el número que devuelve
+     * `hit()`: preguntar `tooManyAttempts()` primero deja pasar a todas las
+     * requests paralelas que leyeron el contador a la vez.
+     *
+     * Cuenta cada pedido, igual que el `throttle:` de `password/code/confirm`.
+     */
+    protected function throttlePasswordChange(Authenticatable $user): void
+    {
+        $limit = (string) (config('mk_director.auth.rate_limits.password_change') ?: '5,10');
+        [$max, $minutes] = array_pad(array_map(intval(...), explode(',', $limit)), 2, 1);
+        $key = 'mk-password-change|'.$this->authScope().'|'.$user->getAuthIdentifier();
+
+        if (RateLimiter::hit($key, max(1, $minutes) * 60) > $max) {
+            throw new ThrottleRequestsException('Too Many Attempts.', null, [
+                'Retry-After' => (string) RateLimiter::availableIn($key),
+            ]);
+        }
+    }
+
+    /**
+     * Paga un `Hash::check` que no decide nada, en la salida temprana de una ruta
+     * pública: sin él, la respuesta que no comparó ningún hash llega antes y dice
+     * si la cuenta existe.
+     */
+    protected function spendPasswordHash(): void
+    {
+        Hash::check('', $this->dummyPasswordHash());
     }
 
     /**

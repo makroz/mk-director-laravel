@@ -594,6 +594,12 @@ return [
             // anti-abuso que forgot/reset.
             'register' => env('MK_AUTH_RATE_LIMIT_REGISTER', '3,1'),
 
+            // `POST /auth/password/change`, por CUENTA y no por IP ni por sesión:
+            // la ruta prueba la clave actual, y con un token robado se podía
+            // adivinar sin freno. Lo cuenta `BaseAuthController`, no un
+            // `throttle:` de ruta, así que rige también en scopes ya generados.
+            'password_change' => env('MK_AUTH_RATE_LIMIT_PWD_CHANGE', '5,10'),
+
             // 2026-07-15-profile-edit-password-otp (ADR-3): route-level
             // throttle for the two authenticated OTP password-change
             // endpoints. `password_code_request` = 3 requests/10min,
