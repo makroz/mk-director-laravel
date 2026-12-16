@@ -12,6 +12,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > `canMk()`**, y no avisa. El cableado correcto (`path repository` con symlink)
 > está en `docs/guides/ARRANQUE.md` del monorepo.
 
+## [UNRELEASED] — Recuperar la contraseña no delata cuentas, cambiarla tiene tope, y el segundo factor sirve una vez
+
+### Security
+
+- **`POST password/reset/code/confirm` decía qué correos tienen cuenta.** Un código vencido daba `410` y uno bloqueado
+  por intentos `423`, y sólo una cuenta real puede tenerlos: con seis pedidos se sabía. Ahora todo rechazo es el mismo
+  `422` `ERR_VALIDATION` (`errors.code`), con el mensaje `"Código inválido o expirado. Revise el código o solicite uno nuevo."`.
+- **Y lo decía el reloj.** `password/forgot`, `password/reset`, `password/reset/code/request` y `.../confirm` sólo pagaban
+  el hash cuando había cuenta (o código, o token). Ahora lo pagan siempre.
+- **`POST password/change` no tenía tope**: con un token robado se adivinaba la contraseña actual sin freno. Ahora son
+  cinco pedidos por cuenta cada diez minutos (`rate_limits.password_change`, `MK_AUTH_RATE_LIMIT_PWD_CHANGE`); después,
+  el mismo `429` de las rutas con `throttle:`. Lo cuenta el controller: rige también en los scopes ya generados.
+- **Dos requests simultáneas con el mismo código del segundo factor entraban las dos** (TOTP o código de recuperación):
+  cada una decidía con lo que había leído al entrar. Ahora deciden y guardan con la fila del usuario bloqueada.
+
+**⚠️ Cambia lo que responde** `password/reset/code/confirm`: un front que muestra un texto propio para el `410` o el `423`
+de esa ruta ya no los recibe. `password/code/confirm` (autenticado) y los del segundo factor los conservan.
+
 ## [UNRELEASED] — `afterList()` puede devolver filas como arrays
 
 ### Fixed

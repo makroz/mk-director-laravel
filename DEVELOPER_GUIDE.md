@@ -1002,6 +1002,7 @@ php artisan mk:make:auth-user Admin --login-field=ci --with-auth-rbac
         'reset' => env('MK_AUTH_RATE_LIMIT_RESET', '3,1'),
         'refresh' => env('MK_AUTH_RATE_LIMIT_REFRESH', '20,1'),
         'register' => env('MK_AUTH_RATE_LIMIT_REGISTER', '3,1'), // sólo con --with-register
+        'password_change' => env('MK_AUTH_RATE_LIMIT_PWD_CHANGE', '5,10'), // por cuenta, lo cuenta el controller
     ],
     // v1.6.0-rc4 (R-PKG-014 BUG-07 fix): rotación de refresh tokens.
     // Es el default global: cada scope la pisa con `rotatesRefreshTokens()` (§ 3.23).
@@ -2608,7 +2609,7 @@ Ver §5.4 (`plugins`/`plugins_config`) para el detalle completo del fix — el s
 
 > **Source**: SDD `2026-07-15-profile-edit-password-otp`. Feature aditivo/BC-safe. Habilita cambio de contraseña vía PIN de un solo uso enviado por email (sin exigir `current_password`) y amplía la edición de perfil a `email` + `avatar`.
 
-El flujo clásico `password/change` exige `current_password` como prueba de identidad. Este flujo alternativo la reemplaza por un **PIN de 6 dígitos** que el paquete emite y despacha por evento para que el consumer lo mande por email. Es el patrón "olvidé mi contraseña estando logueado" / "confirmá con el código que te enviamos".
+El flujo clásico `password/change` exige `current_password` como prueba de identidad, con un tope de pedidos **por cuenta** (`rate_limits.password_change`, default `5,10`: cinco cada diez minutos, entren o no; después, el mismo `429` con `Retry-After` de las rutas con `throttle:`). Lo cuenta `BaseAuthController::throttlePasswordChange()`, no un `throttle:` de ruta: rige también en los scopes ya generados, sin tocar sus rutas. Sin él, un token robado alcanzaba para adivinar la contraseña. Este flujo alternativo la reemplaza por un **PIN de 6 dígitos** que el paquete emite y despacha por evento para que el consumer lo mande por email. Es el patrón "olvidé mi contraseña estando logueado" / "confirmá con el código que te enviamos".
 
 #### 3.18.1 Nuevos endpoints
 
@@ -2685,6 +2686,7 @@ Todo env-overridable:
 
 | Clave | Default | Env |
 |---|---|---|
+| `rate_limits.password_change` | `'5,10'` | `MK_AUTH_RATE_LIMIT_PWD_CHANGE` |
 | `rate_limits.password_code_request` | `'3,10'` | `MK_AUTH_RATE_LIMIT_PWD_CODE_REQ` |
 | `rate_limits.password_code_confirm` | `'5,10'` | `MK_AUTH_RATE_LIMIT_PWD_CODE_CONFIRM` |
 | `otp.length` | `6` (rango `4..6`) | `MK_AUTH_OTP_LENGTH` |
@@ -2707,22 +2709,22 @@ A diferencia de §3.18 (usuario autenticado, el PIN es una segunda prueba sobre 
 | Endpoint | Método base | Body | Éxito | Errores |
 |---|---|---|---|---|
 | `POST password/reset/code/request` | `BaseAuthController::requestPasswordResetCode()` | `{<loginField>}` (ej. `email`) | `200` genérico (ver abajo) | — (nunca 429 por cuenta) |
-| `POST password/reset/code/confirm` | `confirmPasswordResetCode()` | `{<loginField>, code, password, password_confirmation}` | `200` `data: true` | `410` `ERR_CODE_EXPIRED` · `423` `ERR_CODE_LOCKED` · `422` `ERR_VALIDATION` `"Código inválido."` |
+| `POST password/reset/code/confirm` | `confirmPasswordResetCode()` | `{<loginField>, code, password, password_confirmation}` | `200` `data: true` | `422` `ERR_VALIDATION`, el mismo para todo rechazo |
 
 **`POST password/reset/code/request`** — recibe el `loginField` (típicamente `email`). Emite un PIN nuevo (`EmailOtpService` con `purpose='password_reset'`) y despacha `auth.password_reset_code.requested` con payload `{scope, user_id, code, expires_at, ip}` (`code` = PIN en plano, ver aviso en §3.18.5).
 
 > **Anti-enumeration**: SIEMPRE devuelve un `200` genérico — `"Si el {loginField} existe, recibirá un código para restablecer su contraseña."` — exista o no la cuenta, **y también cuando el throttle a nivel cuenta dispararía** (`isRequestThrottled` NO emite `429` acá: el corte de cuenta es **silencioso**, para no filtrar existencia). El abuso por IP lo corta el `throttle:` de ruta (default `3,10`), que es **por IP** y por eso no revela si la cuenta existe.
 
-**`POST password/reset/code/confirm`** — validación: `code` `required|string`; `password` `required|string|min:8|max:255|confirmed`. Resuelve el usuario por `loginField`. `EmailOtpService::verify(purpose='password_reset')` es la **fuente única** del verdict; el controller solo mapea enum → HTTP:
+**`POST password/reset/code/confirm`** — validación: `code` `required|string`; `password` `required|string|min:8|max:255|confirmed`. Resuelve el usuario por `loginField` y verifica con `EmailOtpService::verify(purpose='password_reset')`:
 
-| Verdict | HTTP | Código | Mensaje |
+| Caso | HTTP | Código | Mensaje |
 |---|---|---|---|
-| `Confirmed` | `200` | — | `data: true` |
-| `Expired` | `410` | `ERR_CODE_EXPIRED` | — |
-| `Locked` | `423` | `ERR_CODE_LOCKED` | — |
-| `Invalid` / `NotFound` / usuario desconocido | `422` | `ERR_VALIDATION` | `"Código inválido."` (genérico) |
+| Código correcto | `200` | — | `data: true` |
+| Código incorrecto, vencido, bloqueado por intentos, ya usado o nunca pedido; cuenta desconocida o inactiva | `422` | `ERR_VALIDATION` (`errors.code`) | `"Código inválido o expirado. Revise el código o solicite uno nuevo."` |
 
-> **Anti-enumeration + anti-oracle**: un email desconocido colapsa al **MISMO** `422` genérico que un código equivocado — nunca revela si la cuenta existe ni si tenía un código vivo.
+> 🔴 **Ningún rechazo dice si la cuenta existe.** Sólo una cuenta real puede tener un código vencido o bloqueado, así que el `410` y el `423` de §3.18.1 acá no salen (salían hasta 2026-12-16): un front que los esperaba en esta ruta recibe el `422` y alcanza con mostrar su `message`. El flujo autenticado los conserva.
+>
+> **Tampoco lo dice el reloj.** Estas cuatro rutas públicas (`password/forgot`, `password/reset` y las dos del código) pagan un hash en cada salida, también cuando no hay cuenta, código ni token. Lo que el paquete no puede igualar es el listener que manda el correo: si corre en la misma request, la cuenta real tarda más. 🔴 **Ponelo en cola** (`ShouldQueue`).
 
 En éxito corre dentro de `DB::transaction`: `setAuthPassword()` (ver §3.18.4) y **revoca TODOS los tokens Sanctum** del usuario — un reset lo **desloguea en todos lados** (no hay `currentAccessToken` en el flujo no autenticado). Luego despacha `auth.password_reset.success`. Throttle de ruta default `5,10`.
 
@@ -3182,7 +3184,9 @@ Sin eso, un código interceptado sirve los segundos que le quedan de vida —has
 90 con la ventana—, que es justo lo que necesita quien lo leyó de un log o de un
 hombro. El sellado del paso va en la misma función que valida el código, no del
 lado del caller: un endpoint nuevo que se olvidara dejaría el mismo código
-sirviendo toda su ventana.
+sirviendo toda su ventana. Y decide con la fila del usuario **bloqueada**
+(`withLockedUser()`), no con lo que el request leyó al entrar: dos POST simultáneos
+veían los dos el código sin gastar. Los de recuperación, igual.
 
 **Códigos de recuperación**: ocho, de 10 caracteres hexa (40 bits), guardados con
 SHA-256 y **no** con bcrypt. No son contraseñas elegidas por una persona: no hay

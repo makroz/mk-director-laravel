@@ -370,6 +370,54 @@ test('🔴 d) password/change conserva la sesión propia (access Y refresh) y ci
     expect($status)->toBe(401);
 });
 
+test('🔴 d) password/change frena a quien adivina la clave actual, por cuenta y no por sesión', function () {
+    $tokens = [sessionLogin($this)['access_token'], sessionLogin($this)['access_token']];
+    $change = fn (string $current, string $token, string $ip = '10.0.0.1') => $this->httpPost('/api/admin/auth/password/change', [
+        'current_password' => $current,
+        'password' => 'new-secret-456',
+        'password_confirmation' => 'new-secret-456',
+    ], ['HTTP_AUTHORIZATION' => 'Bearer '.$token, 'REMOTE_ADDR' => $ip]);
+
+    // Cinco intentos, repartidos entre dos sesiones y dos direcciones.
+    foreach (range(0, 4) as $i) {
+        expect($change('guess-'.$i, $tokens[$i % 2], '10.0.0.'.($i % 2))->getStatusCode())->toBe(422);
+    }
+
+    // El sexto ya no mira la clave: ni con la correcta.
+    $refused = $change('secret-123', $tokens[0]);
+    expect($refused->getStatusCode())->toBe(429);
+    expect(json_decode((string) $refused->getContent(), true)['message'])->toBe('Too Many Attempts.');
+    expect((int) $refused->headers->get('Retry-After'))->toBe(600);
+    expect(Hash::check('secret-123', $this->admin->fresh()->password))->toBeTrue();
+
+    // Otra cuenta no paga por ésta.
+    $other = RefreshSessionAdmin::create(['name' => 'Otra', 'email' => 'otra@refresh.local', 'password' => Hash::make('secret-123'), 'auth_scope' => 'admin']);
+    expect($change('guess', app(TokenIssuer::class)->issueAccessToken($other)->plainTextToken)->getStatusCode())->toBe(422);
+
+    // Pasada la ventana, la dueña entra.
+    Carbon::setTestNow(now()->addSeconds(601));
+    expect($change('secret-123', $tokens[0])->getStatusCode())->toBe(200);
+});
+
+test('d) el tope de password/change se configura como los demás', function () {
+    config(['mk_director.auth.rate_limits.password_change' => '1,3']);
+    $headers = ['HTTP_AUTHORIZATION' => 'Bearer '.sessionLogin($this)['access_token']];
+    $body = ['current_password' => 'guess', 'password' => 'new-secret-456', 'password_confirmation' => 'new-secret-456'];
+
+    expect($this->httpPost('/api/admin/auth/password/change', $body, $headers)->getStatusCode())->toBe(422);
+    $refused = $this->httpPost('/api/admin/auth/password/change', $body, $headers);
+    expect([$refused->getStatusCode(), (int) $refused->headers->get('Retry-After')])->toBe([429, 180]);
+});
+
+test('d) con la variable del tope vacía, password/change usa el tope por defecto', function () {
+    config(['mk_director.auth.rate_limits.password_change' => '']);
+    $headers = ['HTTP_AUTHORIZATION' => 'Bearer '.sessionLogin($this)['access_token']];
+    $body = ['current_password' => 'guess', 'password' => 'new-secret-456', 'password_confirmation' => 'new-secret-456'];
+
+    $statuses = array_map(fn () => $this->httpPost('/api/admin/auth/password/change', $body, $headers)->getStatusCode(), range(1, 6));
+    expect($statuses)->toBe([422, 422, 422, 422, 422, 429]);
+});
+
 // ─── e) el login cuesta lo mismo exista o no el correo ──────────────────────
 
 test('🔴 e) el hasher corre también cuando el correo no existe', function (string $email) {
