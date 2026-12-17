@@ -11,11 +11,13 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\QueryException;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Routing\Route;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
@@ -32,6 +34,7 @@ use Mk\Director\Managers\CacheManager;
 use Mk\Director\Managers\ListManager;
 use Mk\Director\Managers\PluginManager;
 use Mk\Director\Tenancy\TenantContext;
+use Symfony\Component\HttpFoundation\InputBag;
 use Symfony\Component\HttpKernel\Exception\PreconditionFailedHttpException;
 
 /**
@@ -989,6 +992,12 @@ trait CRUDSmart
         // payload esté bien formado.
         $this->authorizeWithMkPolicy('create', $request, $modelClass);
 
+        // A batch on a CRUD with a `store_request`: each item passes the rules of one record.
+        $batch = $this->validatedBatch($request);
+        if ($batch !== null) {
+            return $this->storeMany($request, array_map($this->inputParaEscritura(...), $batch), $batch);
+        }
+
         // R-PKG-046 F9-B08 — Resolver FormRequest si está configurado.
         $request = $this->resolveFormRequest(
             configKey: 'store_request',
@@ -1006,12 +1015,7 @@ trait CRUDSmart
         // ONE POST with an array so the consumer doesn't fire N concurrent
         // requests. All-or-nothing: any failing item rolls back the batch.
         //
-        // PHP delivers the files apart from the fields, so in a multipart batch
-        // an item that only carries a file comes after the others (keys `1, 0`)
-        // and the payload did not look like a list: one empty row and a 201.
-        if (array_filter(array_keys($input), 'is_string') === []) {
-            ksort($input);
-        }
+        $input = $this->inItemOrder($input);
 
         if ($this->isBulkPayload($input)) {
             return $this->storeMany($request, $input);
@@ -1096,6 +1100,81 @@ trait CRUDSmart
     }
 
     /**
+     * PHP delivers the files apart from the fields, so in a multipart batch an item
+     * that only carries a file comes after the others (keys `1, 0`) and the payload
+     * did not look like a list: one empty row and a 201.
+     */
+    private function inItemOrder(array $input): array
+    {
+        if (array_filter(array_keys($input), 'is_string') === []) {
+            ksort($input);
+        }
+
+        return $input;
+    }
+
+    /**
+     * The FormRequest of each item of a batch, already validated, or `null` when the
+     * payload is not a batch or the CRUD has no `store_request`.
+     *
+     * The FormRequest used to receive the whole list, and checked it with the rules of
+     * ONE record: 422 on every batch if a field was required, and one empty row with a
+     * 201 if none was. Now each item is a request of its own, so `authorize()`,
+     * `prepareForValidation()` and the rules run on it as on a single create. The errors
+     * of every item go in one 422, by its number (`1.name`).
+     *
+     * A `store_request` written for the list (`*.name`) keeps receiving the list.
+     *
+     * @return list<Request>|null
+     */
+    private function validatedBatch(Request $request): ?array
+    {
+        $items = $this->inItemOrder(array_diff_key($request->all(), $request->query()));
+        if (! $this->isBulkPayload($items)) {
+            return null;
+        }
+
+        $formRequest = $this->formRequestFor('store_request', $request);
+        if ($formRequest === null) {
+            return null;
+        }
+
+        $rules = method_exists($formRequest, 'rules') ? app()->call([$formRequest, 'rules']) : [];
+        if (preg_grep('/^(\*|\d+)(\.|$)/', array_map(strval(...), array_keys($rules))) !== []) {
+            return null;
+        }
+
+        $batch = $errors = [];
+        foreach (array_keys($items) as $index) {
+            try {
+                $batch[] = $this->validatedItem($request, $index);
+            } catch (ValidationException $e) {
+                $errors += $e->errors();
+            }
+        }
+
+        return $errors === [] ? $batch : throw ValidationException::withMessages($errors);
+    }
+
+    /**
+     * The FormRequest of the item `$index` of a batch, validated. Its errors carry the number of the item.
+     */
+    private function validatedItem(Request $request, int $index): Request
+    {
+        $fields = (array) $request->input((string) $index);
+        $item = $request->duplicate(request: $fields);
+        $item->setJson(new InputBag($fields));
+        // Not through `duplicate()`: with an empty list it keeps the files of the whole batch.
+        $item->files->replace((array) $request->files->get((string) $index));
+
+        try {
+            return $this->resolveFormRequest('store_request', $item, null, null);
+        } catch (ValidationException $e) {
+            throw ValidationException::withMessages(Arr::prependKeysWith($e->errors(), "{$index}."));
+        }
+    }
+
+    /**
      * FEEDBACK (bulk) — inserta N registros en UNA transacción. Cada item pasa
      * por el MISMO pipeline que el store single (plugins beforeSave/afterSave,
      * service beforeCreate/afterCreate, DTO validation, filtro fillable), así
@@ -1104,35 +1183,54 @@ trait CRUDSmart
      * y la ValidationException/QueryException se propaga al handler estándar.
      *
      * Devuelve la colección creada con el envelope single-level (data = T[]).
+     *
+     * `$requests`: the FormRequest of each item ({@see validatedBatch()}). The hooks of the
+     * service receive it, because they read from the request what is not a column (`role`).
+     *
+     * @param  list<Request>  $requests
      */
-    protected function storeMany(Request $request, array $items)
+    protected function storeMany(Request $request, array $items, array $requests = [])
     {
         $modelClass = $this->getModel();
         $service = $this->getService();
         $fillable = $this->getFillable();
 
-        $created = DB::transaction(function () use ($request, $items, $modelClass, $service, $fillable) {
+        $created = DB::transaction(function () use ($request, $items, $requests, $modelClass, $service, $fillable) {
             $models = [];
 
-            foreach ($items as $raw) {
+            foreach ($items as $index => $raw) {
                 $data = $raw;
+                $itemRequest = $requests[$index] ?? $request;
 
                 $antesDeLosHooks = $data;
 
+                // A file that no rule names is not in the validated item, and a plugin looks for it there: in
+                // the request it is under the number of the item. What no plugin takes is not written.
+                $unruled = $requests === [] ? [] : array_diff_key($itemRequest->allFiles(), $data);
+                $data += $unruled;
+
                 $this->getPluginManager()->fireBeforeSave($request, $data, 'create');
 
+                foreach ($unruled as $key => $file) {
+                    if (($data[$key] ?? null) === $file) {
+                        unset($data[$key]);
+                    }
+                }
+
                 if ($service && method_exists($service, 'beforeCreate')) {
-                    $data = $service->beforeCreate($request, $data) ?? $data;
+                    $data = $service->beforeCreate($itemRequest, $data) ?? $data;
                 }
 
                 $this->warnAboutHookKeysDiscardedByFillable($antesDeLosHooks, $data, $fillable, 'create');
                 $data = $this->applyDTOValidation($data);
                 $data = array_intersect_key($data, array_flip($fillable));
 
-                $model = $modelClass::create($data);
+                $model = $requests === []
+                    ? $modelClass::create($data)
+                    : $this->createItem(fn () => $modelClass::create($data), $request, $index);
 
                 if ($service && method_exists($service, 'afterCreate')) {
-                    $service->afterCreate($request, $model, $data);
+                    $service->afterCreate($itemRequest, $model, $data);
                 }
 
                 $this->getPluginManager()->fireAfterSave($model, $request, 'create');
@@ -1154,6 +1252,22 @@ trait CRUDSmart
         $this->getPluginManager()->fireAfterResponse($data);
 
         return $this->sendResponse($data, count($created).' creados con éxito', 201);
+    }
+
+    /**
+     * Two items of a batch with the same `unique` value pass the rules (neither is stored yet)
+     * and the database rejects the second one. Its savepoint undoes only that insert, so the
+     * rules run again with the items before it in sight and answer the 422 of a taken value.
+     */
+    private function createItem(\Closure $create, Request $request, int $index): Model
+    {
+        try {
+            return DB::transaction($create);
+        } catch (UniqueConstraintViolationException $e) {
+            $this->validatedItem($request, $index);
+
+            throw $e;
+        }
     }
 
     /**
@@ -1602,24 +1716,11 @@ trait CRUDSmart
         ?string $routeParamName,
         ?string $routeParamValue,
     ): Request {
-        $formRequestClass = $this->mkConfig[$configKey] ?? null;
+        $formRequest = $this->formRequestFor($configKey, $request);
 
-        if (! is_string($formRequestClass) || $formRequestClass === '') {
+        if ($formRequest === null) {
             return $request;
         }
-
-        if (! class_exists($formRequestClass)) {
-            return $request;
-        }
-
-        // `build()` y no `app()`: `app()` dispara el `afterResolving` de Laravel, que
-        // valida ANTES del pin (hallazgo 93, en el docblock). `build()` conserva la
-        // inyección del constructor y no dispara ningún callback.
-        /** @var FormRequest $formRequest */
-        $formRequest = $formRequestClass::createFrom($request, app()->build($formRequestClass));
-
-        $formRequest->setContainer(app());
-        $formRequest->setRedirector(app('redirect'));
 
         if ($routeParamName !== null && $routeParamValue !== null) {
             // R-PKG-046 F9-B08 — Route resolver para FormRequest de update.
@@ -1651,6 +1752,30 @@ trait CRUDSmart
         //
         // Quién decide de dónde sale la entrada está en
         // {@see inputParaEscritura()}, detrás del flag `write_only_validated`.
+        return $formRequest;
+    }
+
+    /**
+     * El FormRequest de `$mkConfig[$configKey]` con los datos de `$request`, SIN validar;
+     * `null` si no hay uno configurado.
+     */
+    private function formRequestFor(string $configKey, Request $request): ?FormRequest
+    {
+        $formRequestClass = $this->mkConfig[$configKey] ?? null;
+
+        if (! is_string($formRequestClass) || ! class_exists($formRequestClass)) {
+            return null;
+        }
+
+        // `build()` y no `app()`: `app()` dispara el `afterResolving` de Laravel, que
+        // valida ANTES del pin (hallazgo 93, en el docblock). `build()` conserva la
+        // inyección del constructor y no dispara ningún callback.
+        /** @var FormRequest $formRequest */
+        $formRequest = $formRequestClass::createFrom($request, app()->build($formRequestClass));
+
+        $formRequest->setContainer(app());
+        $formRequest->setRedirector(app('redirect'));
+
         return $formRequest;
     }
 
