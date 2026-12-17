@@ -117,9 +117,12 @@ class FileStoragePlugin implements MkPluginInterface
                 $requestField = $columnName;
             }
 
-            if ($request->hasFile($requestField)) {
-                $file = $request->file($requestField);
+            // Not `hasFile()`: it answers false for a file PHP refused (over
+            // `upload_max_filesize`, cut half way), whose path is empty, and that
+            // empty path ended up written over the stored one.
+            $file = $request->file($requestField);
 
+            if ($file) {
                 // A crafted request can make this point at any file of the
                 // server (CVE-2026-149603), and the request may lack the `file`
                 // rule that would have stopped it: never store it unchecked.
