@@ -12,7 +12,9 @@ use Illuminate\Http\Resources\Json\ResourceCollection;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Pagination\AbstractCursorPaginator;
 use Illuminate\Pagination\AbstractPaginator;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use Mk\Director\Contracts\MkPluginInterface;
@@ -124,13 +126,21 @@ class FileStoragePlugin implements MkPluginInterface
             // empty path ended up written over the stored one.
             $file = $request->file($requestField);
 
-            // A crafted request can make this point at any file of the server
-            // (CVE-2026-149603), and the request may lack the `file` rule that
-            // would have stopped it: never store it unchecked.
-            if ($file && (! $file instanceof UploadedFile || ! $file->isValid())) {
-                throw ValidationException::withMessages([
-                    $requestField => 'El archivo no se subió correctamente.',
-                ]);
+            $this->assertUploaded($file, $requestField);
+
+            // In a bulk store the request has the file under its item (`0[photo]`),
+            // and what reaches this hook is the item. The first one with a file checks
+            // the whole batch: the error names its item (`1.photo`) and no file of the
+            // items before it was stored.
+            if (! $file && $this->carriesFile($data[$requestField] ?? null)) {
+                foreach ($request->allFiles() as $index => $item) {
+                    if (is_int($index) && is_array($item)) {
+                        $this->assertUploaded($item[$requestField] ?? null, "{$index}.{$requestField}");
+                    }
+                }
+
+                // The file may not be one of those: a controller can reshape the payload.
+                $this->assertUploaded($data[$requestField], $requestField);
             }
         }
 
@@ -138,9 +148,18 @@ class FileStoragePlugin implements MkPluginInterface
             $requestField = is_int($requestField) ? $columnName : $requestField;
             $file = $request->file($requestField);
 
+            $fromBatch = ! $file && $this->carriesFile($data[$requestField] ?? null);
+            $file = $fromBatch ? $data[$requestField] : $file;
+
             if ($file) {
                 // Store file
                 $storedPath = $file->store($path, $disk);
+
+                // A batch is all or nothing: if a later item fails, the rows are
+                // rolled back and their files go with them.
+                if ($fromBatch) {
+                    DB::afterRollBack(fn () => Storage::disk($disk)->delete($storedPath));
+                }
 
                 // D1: escribir al column name (post-rename), no al request field name.
                 $data[$columnName] = $storedPath;
@@ -167,6 +186,28 @@ class FileStoragePlugin implements MkPluginInterface
                 unset($data[$columnName]);
             }
         }
+    }
+
+    /**
+     * Refuses anything that is not one file uploaded by PHP.
+     *
+     * A crafted request can make a file point at any file of the server
+     * (CVE-2026-149603), and the request may lack the `file` rule that would have
+     * stopped it: never store it unchecked.
+     */
+    protected function assertUploaded(mixed $file, string $errorKey): void
+    {
+        if ($file && (! $file instanceof UploadedFile || ! $file->isValid())) {
+            throw ValidationException::withMessages([
+                $errorKey => 'El archivo no se subió correctamente.',
+            ]);
+        }
+    }
+
+    /** Whether a value of the payload is a file, or a list with one inside. */
+    protected function carriesFile(mixed $value): bool
+    {
+        return Arr::first(Arr::flatten([$value]), fn ($leaf) => $leaf instanceof UploadedFile) !== null;
     }
 
     /**
