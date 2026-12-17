@@ -836,7 +836,7 @@ abstract class BaseAuthController extends BaseController
      *   2. Lookup record en `passwordResetTable()`.
      *   3. Validar token (Hash::check) + exp (60 min default).
      *   4. Lookup user + validar status + scope.
-     *   5. Transaction: update password + delete all tokens + delete record.
+     *   5. Transaction: delete record (si otra request ya lo borró, 422) + update password + delete all tokens.
      *   6. Emitir evento `auth.password_reset.success`.
      */
     #[Ability('{scope}.auth.password-reset', 'Aplicar reset de contraseña con token en {scope}')]
@@ -886,17 +886,30 @@ abstract class BaseAuthController extends BaseController
             return $this->sendError('Token inválido o expirado.', [], 422, 'ERR_VALIDATION');
         }
 
-        DB::transaction(function () use ($user, $loginField, $data, $table) {
+        // [SECURITY] El borrado decide quién usa el token: dos requests
+        // simultáneas lo leyeron válido, y sólo una borra la fila.
+        $spent = DB::transaction(function () use ($user, $loginField, $data, $table, $record): bool {
+            $deleted = DB::table($table)
+                ->where($loginField, $data[$loginField])
+                ->where('token', $record->token)
+                ->delete();
+
+            if ($deleted === 0) {
+                return false;
+            }
+
             $user->setAuthPassword((string) $data['password']);
 
             if (method_exists($user, 'tokens')) {
                 $user->tokens()->delete();
             }
 
-            DB::table($table)
-                ->where($loginField, $data[$loginField])
-                ->delete();
+            return true;
         });
+
+        if (! $spent) {
+            return $this->sendError('Token inválido o expirado.', [], 422, 'ERR_VALIDATION');
+        }
 
         $this->dispatchAuthEventSafe('auth.password_reset.success', [
             'scope' => $scope,

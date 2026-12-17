@@ -12,6 +12,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > `canMk()`**, y no avisa. El cableado correcto (`path repository` con symlink)
 > está en `docs/guides/ARRANQUE.md` del monorepo.
 
+## [UNRELEASED] — El enlace para recuperar la contraseña sirve una vez, también en paralelo
+
+### Security
+
+- **Dos `POST password/reset` simultáneos con el mismo token cambiaban la contraseña los dos**: cada uno la guardaba y
+  recién después borraba el token. Ahora se borra primero, en la misma transacción, y sólo entra el que lo borró; el otro
+  recibe el `422` `ERR_VALIDATION` de un token usado. Si guardar la contraseña falla, el token sigue sirviendo.
+
 ## [UNRELEASED] — Recuperar la contraseña no delata cuentas, cambiarla tiene tope, y el segundo factor sirve una vez
 
 ### Security
