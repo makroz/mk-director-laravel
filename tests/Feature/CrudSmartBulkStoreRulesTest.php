@@ -106,7 +106,7 @@ class BulkRuleController extends SmartController
         'store_request' => BulkRuleRequest::class,
         'features' => ['auto_cache' => false],
         'plugins' => [FileStoragePlugin::class],
-        'plugins_config' => ['file_storage' => ['fields' => ['photo'], 'disk' => 'public', 'path' => 'up', 'auto_url' => false]],
+        'plugins_config' => ['file_storage' => ['fields' => ['photo', 'cover' => 'note'], 'disk' => 'public', 'path' => 'up', 'auto_url' => false]],
     ];
 }
 
@@ -241,6 +241,25 @@ test('the files of a batch pass the rules of their item', function () {
         ->and(array_keys(bulkRuleBody($twice)['errors']))->toBe(['1.code'])
         ->and(Storage::disk('public')->allFiles())->toBe([$paths['B']])
         ->and(BulkRuleRow::query()->count())->toBe(2);
+});
+
+test('a file that no rule names is stored with its item, as in one record', function () {
+    $file = fn (string $text) => UploadedFile::fake()->createWithContent('c.txt', $text);
+    $send = fn (array $files) => $this->httpKernel->handle(Request::create(
+        'api/rules', 'POST', [['code' => 'A'], ['code' => 'B']], files: $files, server: ['HTTP_ACCEPT' => 'application/json'],
+    ));
+    $refused = $send([['cover' => $file('A')], ['cover' => new UploadedFile('', 'big.txt', null, UPLOAD_ERR_INI_SIZE)]]);
+
+    expect($refused->getStatusCode())->toBe(422)
+        ->and(array_keys(bulkRuleBody($refused)['errors']))->toBe(['1.cover'])
+        ->and(Storage::disk('public')->allFiles())->toBe([]);
+
+    expect($send([1 => ['cover' => $file('B'), 'made_by' => $file('never')]])->getStatusCode())->toBe(201);
+    $notes = BulkRuleRow::query()->pluck('note', 'code')->all();
+    expect($notes['A'])->toBeNull()
+        ->and(Storage::disk('public')->get($notes['B']))->toBe('B')
+        ->and(Storage::disk('public')->allFiles())->toHaveCount(1)
+        ->and(BulkRuleRow::query()->pluck('made_by')->all())->toBe([null, null]);
 });
 
 test('a request written for the list keeps checking the list', function () {

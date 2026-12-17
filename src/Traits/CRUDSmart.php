@@ -1204,7 +1204,18 @@ trait CRUDSmart
 
                 $antesDeLosHooks = $data;
 
+                // A file that no rule names is not in the validated item, and a plugin looks for it there: in
+                // the request it is under the number of the item. What no plugin takes is not written.
+                $unruled = $requests === [] ? [] : array_diff_key($itemRequest->allFiles(), $data);
+                $data += $unruled;
+
                 $this->getPluginManager()->fireBeforeSave($request, $data, 'create');
+
+                foreach ($unruled as $key => $file) {
+                    if (($data[$key] ?? null) === $file) {
+                        unset($data[$key]);
+                    }
+                }
 
                 if ($service && method_exists($service, 'beforeCreate')) {
                     $data = $service->beforeCreate($itemRequest, $data) ?? $data;

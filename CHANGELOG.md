@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   FormRequest (`prepareForValidation()`, `authorize()`, `rules()`), y un solo `422` trae los errores de todos con su número
   (`1.name`). No se guarda nada si falla uno.
 - Dos ítems del mismo lote con el mismo valor `unique` contestan `422` en el segundo, no `500`.
+- Un archivo de `file_storage` sin regla en el `store_request` se guarda con su ítem, como en un alta simple.
 
 ### Changed
 
