@@ -3,9 +3,12 @@
 declare(strict_types=1);
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
 use Mk\Director\Controllers\SmartController;
 use Mk\Director\Plugins\FileStoragePlugin;
 use Mk\Director\Tests\Concerns\BootsHttpApp;
@@ -139,3 +142,37 @@ test('auto_url off answers the stored path', function () {
     expect(collect(autoUrlBody($this->httpGet('api/staff-off'), 'data'))->pluck('photo', 'id')->all()[1])->toBe('staff/a.jpg')
         ->and(autoUrlBody($this->httpGet('api/staff-off/1'), 'data.photo'))->toBe('staff/a.jpg');
 });
+
+/**
+ * A crafted multipart request can make Symfony build an `UploadedFile` that
+ * points at any file of the server (CVE-2026-149603). `isValid()` is what tells
+ * it apart from a real upload, and this CRUD has no `file` rule to stop it.
+ */
+test('a file that PHP did not upload answers 422 and is never stored', function (string $method, string $uri, bool $inList) {
+    $root = sys_get_temp_dir().'/'.uniqid('mk-forged-');
+    config(['filesystems.disks.public.root' => $root]);
+    Storage::forgetDisk('public');
+
+    $serverFile = tempnam(sys_get_temp_dir(), 'mk');
+    file_put_contents($serverFile, 'SECRET');
+    $forged = new UploadedFile($serverFile, 'a.txt', 'text/plain', UPLOAD_ERR_OK, false);
+
+    try {
+        $response = $this->httpKernel->handle(Request::create($uri, $method, ['name' => 'Forged'], files: [
+            'photo' => $inList ? ['name' => $forged] : $forged,
+        ], server: ['HTTP_ACCEPT' => 'application/json']));
+        $stored = Storage::disk('public')->allFiles();
+    } finally {
+        unlink($serverFile);
+        Storage::disk('public')->deleteDirectory('');
+    }
+
+    expect($response->getStatusCode())->toBe(422)
+        ->and(autoUrlBody($response, 'errors.photo'))->toBe(['El archivo no se subió correctamente.'])
+        ->and($stored)->toBe([])
+        ->and(AutoUrlStaff::query()->pluck('photo', 'name')->all())->toBe(['With photo' => 'staff/a.jpg', 'No photo' => null]);
+})->with([
+    'store' => ['POST', 'api/staff-bare', false],
+    'store, a list where one file goes' => ['POST', 'api/staff-bare', true],
+    'update' => ['PATCH', 'api/staff-bare/1', false],
+]);

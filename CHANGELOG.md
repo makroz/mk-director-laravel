@@ -12,6 +12,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > `canMk()`**, y no avisa. El cableado correcto (`path repository` con symlink)
 > está en `docs/guides/ARRANQUE.md` del monorepo.
 
+## [UNRELEASED] — Sólo se guarda un archivo que subió PHP
+
+### Security
+
+- **Un request armado a propósito podía copiar un archivo del servidor al disco público** por
+  `HasMkMedia::attachUploadedFile()`, si ese campo no tenía la regla `file` (CVE-2026-149603 de Symfony). Ahora lanza
+  `InvalidArgumentException` antes de leer el archivo. `FileStoragePlugin` lleva el mismo control, por las dudas: con ese
+  request ya fallaba con un `500`, y ahora contesta `422` con el error en el campo. Es la segunda barrera: el arreglo de fondo es actualizar
+  `symfony/http-foundation` (8.1.15 o 8.2.2) **en cada API**, porque el lockfile de este paquete no les llega.
+
+**⚠️ Cambia** `attachUploadedFile()` fuera de un request (seeders, comandos): un `new UploadedFile(...)` armado a mano
+necesita `test: true`. `UploadedFile::fake()` ya lo trae.
+
 ## [UNRELEASED] — El enlace para recuperar la contraseña sirve una vez, también en paralelo
 
 ### Security

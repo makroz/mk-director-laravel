@@ -200,3 +200,24 @@ test('respeta las posiciones y las autoincrementa por colección', function () {
         // Otra colección arranca su propia numeración.
         ->and($otra->position)->toBe(1);
 });
+
+/**
+ * A crafted multipart request can make Symfony build an `UploadedFile` that
+ * points at any file of the server (CVE-2026-149603). A request without the
+ * `file` rule on that field would copy it to the public disk.
+ */
+test('rejects a file that PHP did not upload: nothing stored, no row', function () {
+    $owner = UploadOwner::create([]);
+    $serverFile = tempnam(sys_get_temp_dir(), 'mk');
+    file_put_contents($serverFile, UploadedFile::fake()->image('a.jpg')->getContent());
+
+    try {
+        expect(fn () => $owner->attachUploadedFile(new UploadedFile($serverFile, 'a.jpg', 'image/jpeg', UPLOAD_ERR_OK, false), 'gallery'))
+            ->toThrow(InvalidArgumentException::class, 'El archivo no se subió correctamente.');
+    } finally {
+        unlink($serverFile);
+    }
+
+    expect(MkMedia::query()->count())->toBe(0)
+        ->and(Storage::disk('local')->allFiles('gallery'))->toBe([]);
+});

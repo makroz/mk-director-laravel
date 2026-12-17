@@ -9,10 +9,12 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 use Illuminate\Http\Resources\Json\ResourceCollection;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Pagination\AbstractCursorPaginator;
 use Illuminate\Pagination\AbstractPaginator;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
 use Mk\Director\Contracts\MkPluginInterface;
 use Mk\Director\Managers\PluginManager;
 use Mk\Director\Storage\MkStorage;
@@ -117,6 +119,15 @@ class FileStoragePlugin implements MkPluginInterface
 
             if ($request->hasFile($requestField)) {
                 $file = $request->file($requestField);
+
+                // A crafted request can make this point at any file of the
+                // server (CVE-2026-149603), and the request may lack the `file`
+                // rule that would have stopped it: never store it unchecked.
+                if (! $file instanceof UploadedFile || ! $file->isValid()) {
+                    throw ValidationException::withMessages([
+                        $requestField => 'El archivo no se subió correctamente.',
+                    ]);
+                }
 
                 // Store file
                 $storedPath = $file->store($path, $disk);
