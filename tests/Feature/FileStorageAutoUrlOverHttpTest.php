@@ -9,10 +9,13 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
 use Mk\Director\Controllers\SmartController;
+use Mk\Director\Managers\PluginManager;
 use Mk\Director\Plugins\FileStoragePlugin;
 use Mk\Director\Tests\Concerns\BootsHttpApp;
 use Mk\Director\Tests\MkLaravelTestCase;
+use Symfony\Component\HttpFoundation\Request as SymfonyRequest;
 
 /**
  * `file_storage.auto_url` through a real CRUD, over HTTP.
@@ -176,3 +179,72 @@ test('a file that PHP did not upload answers 422 and is never stored', function 
     'store, a list where one file goes' => ['POST', 'api/staff-bare', true],
     'update' => ['PATCH', 'api/staff-bare/1', false],
 ]);
+
+/** One entry of `$_FILES`, as PHP fills it when the upload ended in `$error`. */
+function failedUpload(int $error, string $name = 'big.jpg'): array
+{
+    return ['name' => $name, 'type' => '', 'tmp_name' => '', 'error' => $error, 'size' => 0];
+}
+
+/** A request built as in production: `createFromBase()` is what drops an empty file input. */
+function photoRequest(string $uri, string $method, array $photo): Request
+{
+    return Request::createFromBase(SymfonyRequest::create($uri, $method, ['name' => 'Renamed'], files: [
+        'photo' => $photo,
+    ], server: ['HTTP_ACCEPT' => 'application/json']));
+}
+
+/**
+ * PHP leaves the path of a file it refused empty. The plugin took it for "no file
+ * sent", and the CRUD wrote that empty path over the stored one, answering 200.
+ */
+test('an upload that PHP refused answers 422 and keeps the stored path', function (string $method, string $uri, array $photo) {
+    $response = $this->httpKernel->handle(photoRequest($uri, $method, $photo));
+
+    expect($response->getStatusCode())->toBe(422)
+        ->and(autoUrlBody($response, 'errors.photo'))->toBe(['El archivo no se subió correctamente.'])
+        ->and(AutoUrlStaff::query()->pluck('photo', 'name')->all())->toBe(['With photo' => 'staff/a.jpg', 'No photo' => null]);
+})->with([
+    'update, over upload_max_filesize' => ['PATCH', 'api/staff-bare/1', failedUpload(UPLOAD_ERR_INI_SIZE)],
+    'update, cut half way' => ['PATCH', 'api/staff-bare/1', failedUpload(UPLOAD_ERR_PARTIAL)],
+    'update, inside a list' => ['PATCH', 'api/staff-bare/1', [failedUpload(UPLOAD_ERR_INI_SIZE)]],
+    'store, over upload_max_filesize' => ['POST', 'api/staff-bare', failedUpload(UPLOAD_ERR_INI_SIZE)],
+]);
+
+test('a file input left empty changes nothing in the stored path', function (array $photo) {
+    $response = $this->httpKernel->handle(photoRequest('api/staff-bare/1', 'PATCH', $photo));
+
+    expect($response->getStatusCode())->toBe(200)
+        ->and(AutoUrlStaff::query()->find(1)->only(['name', 'photo']))->toBe(['name' => 'Renamed', 'photo' => 'staff/a.jpg']);
+})->with([
+    'one file' => [failedUpload(UPLOAD_ERR_NO_FILE, '')],
+    'a list' => [[failedUpload(UPLOAD_ERR_NO_FILE, '')]],
+]);
+
+/**
+ * Every field is checked before any file is stored. Storing as it went left the
+ * first file orphaned, and its old path queued for deletion in the plugin, which
+ * a long-lived worker keeps: the next save deleted a file still in use.
+ */
+test('a refused second file leaves nothing of the first one', function () {
+    $root = sys_get_temp_dir().'/'.uniqid('mk-two-files-');
+    config(['filesystems.disks.local' => ['driver' => 'local', 'root' => $root]]);
+    Storage::forgetDisk('local');
+
+    $request = Request::create('/', 'PATCH', files: [
+        'photo' => UploadedFile::fake()->image('ok.jpg'),
+        'doc' => failedUpload(UPLOAD_ERR_INI_SIZE),
+    ]);
+    $manager = Mockery::mock(PluginManager::class);
+    $manager->shouldReceive('getConfigValue')->andReturn(['fields' => ['photo', 'doc'], 'disk' => 'local', 'path' => 'up']);
+    $manager->shouldReceive('getContextModel')->andReturn(null);
+    $data = [];
+
+    try {
+        expect(fn () => (new FileStoragePlugin($manager))->beforeSave($request, $data, 'update'))
+            ->toThrow(ValidationException::class);
+        expect(Storage::disk('local')->allFiles())->toBe([]);
+    } finally {
+        Storage::disk('local')->deleteDirectory('');
+    }
+});

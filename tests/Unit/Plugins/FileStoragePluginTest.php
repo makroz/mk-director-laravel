@@ -57,7 +57,6 @@ test('beforeSave con file válido escribe path en data (D5 #1)', function () {
 
     /** @var MockInterface&Request $request */
     $request = Mockery::mock(Request::class);
-    $request->shouldReceive('hasFile')->with('photo')->andReturn(true);
     $request->shouldReceive('file')->with('photo')->andReturn($uploadedFile);
 
     $data = [];
@@ -75,9 +74,7 @@ test('beforeSave sin file no modifica data (D5 #2)', function () {
 
     /** @var MockInterface&Request $request */
     $request = Mockery::mock(Request::class);
-    $request->shouldReceive('hasFile')->with('photo')->andReturn(false);
-    // `file()` MUST NOT be called when hasFile() returns false — Mockery
-    // will throw if the plugin tries. That's the regression guard.
+    $request->shouldReceive('file')->with('photo')->andReturn(null);
 
     $data = ['existing' => 'value'];
     $plugin->beforeSave($request, $data, 'create');
@@ -102,8 +99,7 @@ test('beforeSave con mapeo explícito field→column rename (D5 #4 / D1 NEW)', f
 
     /** @var MockInterface&Request $request */
     $request = Mockery::mock(Request::class);
-    $request->shouldReceive('hasFile')->with('photo')->andReturn(true);  // request field = 'photo'
-    $request->shouldReceive('file')->with('photo')->andReturn($uploadedFile);
+    $request->shouldReceive('file')->with('photo')->andReturn($uploadedFile);  // request field = 'photo'
 
     $data = [];
     $plugin->beforeSave($request, $data, 'create');
@@ -130,8 +126,7 @@ test('beforeSave con array plano auto-normaliza a identity map (D5 #5 / D1 BC)',
 
     /** @var MockInterface&Request $request */
     $request = Mockery::mock(Request::class);
-    $request->shouldReceive('hasFile')->with('photo')->andReturn(true);  // identity: 'photo' === 'photo'
-    $request->shouldReceive('file')->with('photo')->andReturn($uploadedFile);
+    $request->shouldReceive('file')->with('photo')->andReturn($uploadedFile);  // identity: 'photo' === 'photo'
 
     $data = [];
     $plugin->beforeSave($request, $data, 'create');

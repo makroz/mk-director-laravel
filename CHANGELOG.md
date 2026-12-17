@@ -12,6 +12,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > `canMk()`**, y no avisa. El cableado correcto (`path repository` con symlink)
 > está en `docs/guides/ARRANQUE.md` del monorepo.
 
+## [UNRELEASED] — Un archivo que PHP rechaza ya no borra el guardado
+
+### Fixed
+
+- **Editar un registro con un archivo más grande que `upload_max_filesize` vaciaba la ruta guardada y contestaba `200`**,
+  si el campo no tenía la regla `file`. Lo mismo con una subida cortada a la mitad; en un alta, el registro nacía con la
+  ruta vacía. `FileStoragePlugin` ahora contesta `422` con el error en el campo y no toca nada. Un campo de archivo sin
+  elegir sigue sin cambiar la ruta.
+- **Con dos campos de archivo, si el segundo se rechazaba, el primero quedaba suelto en el disco**, y en un worker de
+  larga vida el guardado siguiente podía borrar un archivo en uso. Ahora se revisan todos los campos antes de guardar.
+
 ## [UNRELEASED] — Sólo se guarda un archivo que subió PHP
 
 ### Security

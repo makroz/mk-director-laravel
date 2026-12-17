@@ -108,6 +108,8 @@ class FileStoragePlugin implements MkPluginInterface
         $disk = $config['disk'] ?? app(MkStorage::class)->diskName('public');
         $path = $config['path'] ?? 'uploads/files';
 
+        // Every field is checked before any file is stored: a refused second file
+        // must not leave the first one orphaned, nor its old path queued for deletion.
         foreach ($fields as $requestField => $columnName) {
             // BC: array plano ['photo'] se auto-normaliza a ['photo' => 'photo']
             // (identity map). PHP foreach sobre array plano da keys integer
@@ -117,18 +119,26 @@ class FileStoragePlugin implements MkPluginInterface
                 $requestField = $columnName;
             }
 
-            if ($request->hasFile($requestField)) {
-                $file = $request->file($requestField);
+            // Not `hasFile()`: it answers false for a file PHP refused (over
+            // `upload_max_filesize`, cut half way), whose path is empty, and that
+            // empty path ended up written over the stored one.
+            $file = $request->file($requestField);
 
-                // A crafted request can make this point at any file of the
-                // server (CVE-2026-149603), and the request may lack the `file`
-                // rule that would have stopped it: never store it unchecked.
-                if (! $file instanceof UploadedFile || ! $file->isValid()) {
-                    throw ValidationException::withMessages([
-                        $requestField => 'El archivo no se subió correctamente.',
-                    ]);
-                }
+            // A crafted request can make this point at any file of the server
+            // (CVE-2026-149603), and the request may lack the `file` rule that
+            // would have stopped it: never store it unchecked.
+            if ($file && (! $file instanceof UploadedFile || ! $file->isValid())) {
+                throw ValidationException::withMessages([
+                    $requestField => 'El archivo no se subió correctamente.',
+                ]);
+            }
+        }
 
+        foreach ($fields as $requestField => $columnName) {
+            $requestField = is_int($requestField) ? $columnName : $requestField;
+            $file = $request->file($requestField);
+
+            if ($file) {
                 // Store file
                 $storedPath = $file->store($path, $disk);
 
