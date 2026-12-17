@@ -1005,6 +1005,14 @@ trait CRUDSmart
         // with the frontend `useMkCrud().createMany(items[])`, which sends
         // ONE POST with an array so the consumer doesn't fire N concurrent
         // requests. All-or-nothing: any failing item rolls back the batch.
+        //
+        // PHP delivers the files apart from the fields, so in a multipart batch
+        // an item that only carries a file comes after the others (keys `1, 0`)
+        // and the payload did not look like a list: one empty row and a 201.
+        if (array_filter(array_keys($input), 'is_string') === []) {
+            ksort($input);
+        }
+
         if ($this->isBulkPayload($input)) {
             return $this->storeMany($request, $input);
         }

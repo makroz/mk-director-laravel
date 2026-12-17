@@ -12,6 +12,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > `canMk()`**, y no avisa. El cableado correcto (`path repository` con symlink)
 > está en `docs/guides/ARRANQUE.md` del monorepo.
 
+## [UNRELEASED] — El alta masiva guarda los archivos de cada ítem
+
+### Fixed
+
+- **Un alta masiva por multipart (`0[photo]`, `1[photo]`) contestaba `201` sin guardar los archivos**: la columna quedaba
+  con la ruta temporal, o vacía si el campo y la columna se llaman distinto. `FileStoragePlugin` ahora guarda el archivo
+  de cada ítem. Un archivo rechazado contesta `422` con el número de ítem (`1.photo`) y no se guarda ninguno del lote; si
+  la base rechaza un ítem, los archivos del lote se borran junto con las filas.
+- **Si el primer ítem del lote traía sólo un archivo, se perdía el lote entero**: `201` con una fila vacía, o `500` si
+  una columna era obligatoria. Ahora se guarda como cualquier lote.
+
 ## [UNRELEASED] — Un archivo que PHP rechaza ya no borra el guardado
 
 ### Fixed
