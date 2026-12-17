@@ -16,10 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- **Un request armado a propósito podía copiar un archivo del servidor al disco público** si ese campo no tenía la regla
-  `file` (CVE-2026-149603 de Symfony). `FileStoragePlugin` ahora contesta `422` con el error en el campo, y
-  `HasMkMedia::attachUploadedFile()` lanza `InvalidArgumentException`, los dos antes de leer el archivo. También da `422`,
-  y no `500`, una lista donde va un solo archivo. Es la segunda barrera: el arreglo de fondo es actualizar
+- **Un request armado a propósito podía copiar un archivo del servidor al disco público** por
+  `HasMkMedia::attachUploadedFile()`, si ese campo no tenía la regla `file` (CVE-2026-149603 de Symfony). Ahora lanza
+  `InvalidArgumentException` antes de leer el archivo. `FileStoragePlugin` lleva el mismo control, por las dudas: con ese
+  request ya fallaba con un `500`, y ahora contesta `422` con el error en el campo. Es la segunda barrera: el arreglo de fondo es actualizar
   `symfony/http-foundation` (8.1.15 o 8.2.2) **en cada API**, porque el lockfile de este paquete no les llega.
 
 **⚠️ Cambia** `attachUploadedFile()` fuera de un request (seeders, comandos): un `new UploadedFile(...)` armado a mano
