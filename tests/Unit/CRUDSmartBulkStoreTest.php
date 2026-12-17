@@ -50,7 +50,7 @@ test('isBulkPayload() uses array_is_list and rejects assoc/single objects', func
 test('storeMany() wraps the inserts in a single DB transaction', function () {
     $src = crudSmartBulkSource();
 
-    expect($src)->toContain('protected function storeMany(Request $request, array $items)');
+    expect($src)->toContain('protected function storeMany(Request $request, array $items, array $requests = [])');
     expect($src)->toContain('DB::transaction(');
 
     // Each item must still go through the per-record pipeline (service +

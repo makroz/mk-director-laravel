@@ -12,6 +12,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > `canMk()`**, y no avisa. El cableado correcto (`path repository` con symlink)
 > está en `docs/guides/ARRANQUE.md` del monorepo.
 
+## [UNRELEASED] — El alta masiva valida cada ítem con su `store_request`
+
+### Fixed
+
+- **Un alta masiva en un CRUD con `store_request` no funcionaba**: las reglas de un solo registro se aplicaban a la lista
+  entera. Con un campo obligatorio contestaba `422` siempre; con todo opcional, `201` y **una sola fila vacía**. Los CRUD
+  que generan MK Studio y `mk:make:auth-user` siempre llevan `store_request`. Ahora cada ítem pasa por su propio
+  FormRequest (`prepareForValidation()`, `authorize()`, `rules()`), y un solo `422` trae los errores de todos con su número
+  (`1.name`). No se guarda nada si falla uno.
+- Dos ítems del mismo lote con el mismo valor `unique` contestan `422` en el segundo, no `500`.
+
+### Changed
+
+- En ese alta masiva, `beforeCreate()` y `afterCreate()` del Service reciben **la request del ítem**: `$request->input('role')`
+  lee el ítem, como en un alta simple. Un `store_request` escrito para la lista (`*.name`) sigue recibiendo la lista.
+- `CRUDSmart::storeMany()` recibe un tercer parámetro opcional, `array $requests = []`: quien la sobrescriba tiene que
+  agregarlo.
+
 ## [UNRELEASED] — El alta masiva guarda los archivos de cada ítem
 
 ### Fixed
