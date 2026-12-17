@@ -392,6 +392,43 @@ it('🔴 the token flow (forgot + reset) costs the same with and without an acco
     expect($user->fresh()->password)->toBe('newSecret123');
 });
 
+it('🔴 two requests at once with the same reset token: only one sets its password', function () {
+    $capsule = bootResetCodeE2EContainer();
+    Event::fake([AuthEvent::class]);
+    $capsule->getConnection()->getSchemaBuilder()->create('test_password_reset_tokens', function ($table) {
+        $table->string('email')->primary();
+        $table->string('token');
+        $table->timestamp('created_at')->nullable();
+    });
+    $user = seedResetUser('amy@example.com');
+    $controller = new ResetConcreteAuthController;
+    $controller->forgotPassword(Request::create('/x', 'POST', ['email' => 'amy@example.com']));
+    $token = collect(Event::dispatched(AuthEvent::class))->first()[0]->payload['token'];
+    $reset = fn (string $password) => $controller->resetPassword(Request::create('/x', 'POST', [
+        'email' => 'amy@example.com',
+        'token' => $token,
+        'password' => $password,
+        'password_confirmation' => $password,
+    ]));
+
+    // The rival runs whole when the first request has accepted the token and has not written yet.
+    $rival = null;
+    ResetTestUser::retrieved(function () use (&$rival, $reset) {
+        if ($rival === null) {
+            $rival = 'running';
+            $rival = $reset('rivalSecret123');
+        }
+    });
+    $late = $reset('lateSecret123');
+
+    expect($rival->getStatusCode())->toBe(200);
+    expect($late->getStatusCode())->toBe(422);
+    expect(json_decode((string) $late->getContent(), true)['__extraData']['code'])->toBe('ERR_VALIDATION');
+    expect($user->fresh()->password)->toBe('rivalSecret123');
+    $done = collect(Event::dispatched(AuthEvent::class))->filter(fn ($e) => $e[0]->type === 'auth.password_reset.success');
+    expect($done)->toHaveCount(1);
+});
+
 // ── the plaintext PIN never appears in the request response body ──────────────
 
 it('E2E reset: the plaintext PIN never appears in the request response body', function () {
