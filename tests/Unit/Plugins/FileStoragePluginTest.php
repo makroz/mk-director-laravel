@@ -49,6 +49,7 @@ test('beforeSave con file válido escribe path en data (D5 #1)', function () {
 
     /** @var MockInterface&UploadedFile $uploadedFile */
     $uploadedFile = Mockery::mock(UploadedFile::class);
+    $uploadedFile->shouldReceive('isValid')->andReturn(true);
     $uploadedFile->shouldReceive('store')
         ->with('uploads/files', 'public')
         ->once()
@@ -93,6 +94,7 @@ test('beforeSave con mapeo explícito field→column rename (D5 #4 / D1 NEW)', f
 
     /** @var MockInterface&UploadedFile $uploadedFile */
     $uploadedFile = Mockery::mock(UploadedFile::class);
+    $uploadedFile->shouldReceive('isValid')->andReturn(true);
     $uploadedFile->shouldReceive('store')
         ->with('admins', 'public')
         ->once()
@@ -120,6 +122,7 @@ test('beforeSave con array plano auto-normaliza a identity map (D5 #5 / D1 BC)',
 
     /** @var MockInterface&UploadedFile $uploadedFile */
     $uploadedFile = Mockery::mock(UploadedFile::class);
+    $uploadedFile->shouldReceive('isValid')->andReturn(true);
     $uploadedFile->shouldReceive('store')
         ->with('uploads/files', 'public')
         ->once()

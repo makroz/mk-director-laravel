@@ -132,7 +132,8 @@ trait HasMkMedia
      *                             contenido público, y el default de la app (`local` en RETO) daría
      *                             un archivo que nadie puede pedir.
      *
-     * @throws InvalidArgumentException si el mime no es imagen, video ni PDF.
+     * @throws InvalidArgumentException si el archivo no es una subida válida (`isValid()`), o
+     *                                  si el mime no es imagen, video ni PDF.
      *                                  Un embed NO se sube: no tiene archivo propio.
      */
     public function attachUploadedFile(
@@ -141,6 +142,13 @@ trait HasMkMedia
         ?string $disk = null,
         ?int $position = null,
     ): MkMedia {
+        // A crafted request can make `$file` point at any file of the server
+        // (CVE-2026-149603): check it before anything reads its path. Outside a
+        // request, build the `UploadedFile` with `test: true`.
+        if (! $file->isValid()) {
+            throw new InvalidArgumentException('El archivo no se subió correctamente.');
+        }
+
         $disk ??= app(MkStorage::class)->diskName('public');
 
         // 🔴 UN DISK NULL NO SE GUARDA NUNCA. La columna `disk` es lo que usa
