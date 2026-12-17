@@ -9,7 +9,9 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
 use Mk\Director\Controllers\SmartController;
+use Mk\Director\Managers\PluginManager;
 use Mk\Director\Plugins\FileStoragePlugin;
 use Mk\Director\Tests\Concerns\BootsHttpApp;
 use Mk\Director\Tests\MkLaravelTestCase;
@@ -218,3 +220,31 @@ test('a file input left empty changes nothing in the stored path', function (arr
     'one file' => [failedUpload(UPLOAD_ERR_NO_FILE, '')],
     'a list' => [[failedUpload(UPLOAD_ERR_NO_FILE, '')]],
 ]);
+
+/**
+ * Every field is checked before any file is stored. Storing as it went left the
+ * first file orphaned, and its old path queued for deletion in the plugin, which
+ * a long-lived worker keeps: the next save deleted a file still in use.
+ */
+test('a refused second file leaves nothing of the first one', function () {
+    $root = sys_get_temp_dir().'/'.uniqid('mk-two-files-');
+    config(['filesystems.disks.local' => ['driver' => 'local', 'root' => $root]]);
+    Storage::forgetDisk('local');
+
+    $request = Request::create('/', 'PATCH', files: [
+        'photo' => UploadedFile::fake()->image('ok.jpg'),
+        'doc' => failedUpload(UPLOAD_ERR_INI_SIZE),
+    ]);
+    $manager = Mockery::mock(PluginManager::class);
+    $manager->shouldReceive('getConfigValue')->andReturn(['fields' => ['photo', 'doc'], 'disk' => 'local', 'path' => 'up']);
+    $manager->shouldReceive('getContextModel')->andReturn(null);
+    $data = [];
+
+    try {
+        expect(fn () => (new FileStoragePlugin($manager))->beforeSave($request, $data, 'update'))
+            ->toThrow(ValidationException::class);
+        expect(Storage::disk('local')->allFiles())->toBe([]);
+    } finally {
+        Storage::disk('local')->deleteDirectory('');
+    }
+});
