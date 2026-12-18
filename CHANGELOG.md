@@ -12,6 +12,280 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > `canMk()`**, y no avisa. El cableado correcto (`path repository` con symlink)
 > está en `docs/guides/ARRANQUE.md` del monorepo.
 
+## [UNRELEASED] — El alta masiva valida cada ítem con su `store_request`
+
+### Fixed
+
+- **Un alta masiva en un CRUD con `store_request` no funcionaba**: las reglas de un solo registro se aplicaban a la lista
+  entera. Con un campo obligatorio contestaba `422` siempre; con todo opcional, `201` y **una sola fila vacía**. Los CRUD
+  que generan MK Studio y `mk:make:auth-user` siempre llevan `store_request`. Ahora cada ítem pasa por su propio
+  FormRequest (`prepareForValidation()`, `authorize()`, `rules()`), y un solo `422` trae los errores de todos con su número
+  (`1.name`). No se guarda nada si falla uno.
+- Dos ítems del mismo lote con el mismo valor `unique` contestan `422` en el segundo, no `500`.
+- Un archivo de `file_storage` sin regla en el `store_request` se guarda con su ítem, como en un alta simple.
+
+### Changed
+
+- En ese alta masiva, `beforeCreate()` y `afterCreate()` del Service reciben **la request del ítem**: `$request->input('role')`
+  lee el ítem, como en un alta simple. Un `store_request` escrito para la lista (`*.name`) sigue recibiendo la lista.
+- `CRUDSmart::storeMany()` recibe un tercer parámetro opcional, `array $requests = []`: quien la sobrescriba tiene que
+  agregarlo.
+
+## [UNRELEASED] — El alta masiva guarda los archivos de cada ítem
+
+### Fixed
+
+- **Un alta masiva por multipart (`0[photo]`, `1[photo]`) contestaba `201` sin guardar los archivos**: la columna quedaba
+  con la ruta temporal, o vacía si el campo y la columna se llaman distinto. `FileStoragePlugin` ahora guarda el archivo
+  de cada ítem. Un archivo rechazado contesta `422` con el número de ítem (`1.photo`) y no se guarda ninguno del lote; si
+  la base rechaza un ítem, los archivos del lote se borran junto con las filas.
+- **Si el primer ítem del lote traía sólo un archivo, se perdía el lote entero**: `201` con una fila vacía, o `500` si
+  una columna era obligatoria. Ahora se guarda como cualquier lote.
+
+## [UNRELEASED] — Un archivo que PHP rechaza ya no borra el guardado
+
+### Fixed
+
+- **Editar un registro con un archivo más grande que `upload_max_filesize` vaciaba la ruta guardada y contestaba `200`**,
+  si el campo no tenía la regla `file`. Lo mismo con una subida cortada a la mitad; en un alta, el registro nacía con la
+  ruta vacía. `FileStoragePlugin` ahora contesta `422` con el error en el campo y no toca nada. Un campo de archivo sin
+  elegir sigue sin cambiar la ruta.
+- **Con dos campos de archivo, si el segundo se rechazaba, el primero quedaba suelto en el disco**, y en un worker de
+  larga vida el guardado siguiente podía borrar un archivo en uso. Ahora se revisan todos los campos antes de guardar.
+
+## [UNRELEASED] — Sólo se guarda un archivo que subió PHP
+
+### Security
+
+- **Un request armado a propósito podía copiar un archivo del servidor al disco público** por
+  `HasMkMedia::attachUploadedFile()`, si ese campo no tenía la regla `file` (CVE-2026-149603 de Symfony). Ahora lanza
+  `InvalidArgumentException` antes de leer el archivo. `FileStoragePlugin` lleva el mismo control, por las dudas: con ese
+  request ya fallaba con un `500`, y ahora contesta `422` con el error en el campo. Es la segunda barrera: el arreglo de fondo es actualizar
+  `symfony/http-foundation` (8.1.15 o 8.2.2) **en cada API**, porque el lockfile de este paquete no les llega.
+
+**⚠️ Cambia** `attachUploadedFile()` fuera de un request (seeders, comandos): un `new UploadedFile(...)` armado a mano
+necesita `test: true`. `UploadedFile::fake()` ya lo trae.
+
+## [UNRELEASED] — El enlace para recuperar la contraseña sirve una vez, también en paralelo
+
+### Security
+
+- **Dos `POST password/reset` simultáneos con el mismo token cambiaban la contraseña los dos**: cada uno la guardaba y
+  recién después borraba el token. Ahora se borra primero, en la misma transacción, y sólo entra el que lo borró; el otro
+  recibe el `422` `ERR_VALIDATION` de un token usado. Si guardar la contraseña falla, el token sigue sirviendo.
+
+## [UNRELEASED] — Recuperar la contraseña no delata cuentas, cambiarla tiene tope, y el segundo factor sirve una vez
+
+### Security
+
+- **`POST password/reset/code/confirm` decía qué correos tienen cuenta.** Un código vencido daba `410` y uno bloqueado
+  por intentos `423`, y sólo una cuenta real puede tenerlos: con seis pedidos se sabía. Ahora todo rechazo es el mismo
+  `422` `ERR_VALIDATION` (`errors.code`), con el mensaje `"Código inválido o expirado. Revise el código o solicite uno nuevo."`.
+- **Y lo decía el reloj.** `password/forgot`, `password/reset`, `password/reset/code/request` y `.../confirm` sólo pagaban
+  el hash cuando había cuenta (o código, o token). Ahora lo pagan siempre.
+- **`POST password/change` no tenía tope**: con un token robado se adivinaba la contraseña actual sin freno. Ahora son
+  cinco pedidos por cuenta cada diez minutos (`rate_limits.password_change`, `MK_AUTH_RATE_LIMIT_PWD_CHANGE`); después,
+  el mismo `429` de las rutas con `throttle:`. Lo cuenta el controller: rige también en los scopes ya generados.
+- **Dos requests simultáneas con el mismo código del segundo factor entraban las dos** (TOTP o código de recuperación):
+  cada una decidía con lo que había leído al entrar. Ahora deciden y guardan con la fila del usuario bloqueada.
+
+**⚠️ Cambia lo que responde** `password/reset/code/confirm`: un front que muestra un texto propio para el `410` o el `423`
+de esa ruta ya no los recibe. `password/code/confirm` (autenticado) y los del segundo factor los conservan.
+
+## [UNRELEASED] — `afterList()` puede devolver filas como arrays
+
+### Fixed
+
+- **Un `afterList()` que devolvía arrays en vez de modelos era un 500** (`property_exists()` sobre un array, en
+  `BaseController::autoTransform()`). Ahora esas filas salen tal como las armó el hook. Se pueden mezclar con modelos
+  (una fila de totales, por ejemplo): cada modelo sigue saliendo por su `apiResource`, también el que es un valor directo
+  de una fila. Vale igual con el Resource puesto en el controller (`$mkConfig['resource']`).
+  Si el hook sacó filas con un `filter()`, `data` sigue siendo una lista.
+
+**⚠️ Una fila que es un array no pasa por ningún Resource**, tampoco por uno que supiera leer arrays: los campos que salen
+los decide quien la arma.
+
+## [UNRELEASED] — Los listados por cursor andan, y `?sort=` no entrega campos ocultos
+
+### Fixed
+
+- **Seguridad: `?sort=` aceptaba un campo oculto o `hashed`.** En un listado por cursor su valor salía en `next_cursor`:
+  con `?sort=password`, el hash. En uno por página, el orden decía qué fila lo tiene mayor. Ahora ese campo se ignora, como
+  uno que no existe. Los que ordenan están en `ListManager::sortable()`: los de `$fillable` que se ven, la clave,
+  `created_at` y `updated_at` (estos tres, aunque el modelo los oculte). La lista guardada (`restore_state`) usa los
+  mismos.
+- **Todo listado por cursor con un Service era un 500**: `afterList(..., int $total)` recibía `null`. Recibe la cantidad de
+  filas de la página.
+- **Ordenar por un campo que algunas filas tienen vacío perdía esas filas, o era un 500.** Salen donde las pone la base:
+  después de todo valor en PostgreSQL, antes en las otras. Lo hace `ListManager::cursorPaginate()`, con los mismos cursores
+  que Laravel; un orden propio del módulo por otra cosa que los campos que ordenan (una expresión, un alias, la columna de
+  un join) sigue en el `cursorPaginate()` de Laravel.
+- Los cursores salen de las filas como se leyeron, y no de las que devuelve `afterList()` o cambia un plugin: un hook que
+  tocaba o sacaba el campo ordenado rompía la lista. Llevan lo que guarda la columna, sin el cast nativo: ordenar por una
+  fecha con fracciones de segundo repetía filas. Un valor que tapa un accessor o un cast propio sale tapado, como antes.
+- `BaseController::sendResponse()` no vuelve a armar la paginación si quien lo llama ya le pasa `pagination` en `$extra`.
+- Con `?cols=` sin el campo ordenado, el listado por cursor agrega ese campo al SELECT (aparece en la respuesta).
+- Un campo repetido en `?sort=` cuenta una sola vez.
+
+**⚠️ Cambia lo que responde** un listado que hoy ordena por un campo oculto: sale por la clave, descendente.
+
+## [UNRELEASED] — El listado de usuarios no consulta las abilities por fila
+
+### Fixed
+
+- **`CRUDSmart::index()` sobre un modelo `AuthUser` hacía una consulta por fila.** Cargaba `roles` y `directAbilities`
+  para la página, pero no las abilities de esos roles, así que `getEffectiveAbilities()` (lo que responde por fila el
+  Resource que genera `mk:make:auth-user`) las iba a buscar usuario por usuario. Ahora van en lote, en una consulta por
+  página. Medido en un consumidor, con 100 filas: **113 → 14 consultas, 86 → 30 ms**.
+- La respuesta no cambia: las abilities que carga el listado quedan ocultas en cada rol. `roles[].abilities` sale, como
+  antes, sólo con `?include=roles.abilities` o si el controller las pone en su `with`.
+- No hay que tocar los módulos ya generados. Un listado propio, que no pasa por `CRUDSmart`, sí tiene que pedirlas:
+  `->with(['roles.abilities', 'directAbilities'])`.
+
+## [UNRELEASED] — Cambiarle la clave a un usuario desde el CRUD cierra sus sesiones
+
+### Fixed
+
+- **Seguridad: el `PUT/PATCH /{scope}s/{id}` generado dejaba vivas las sesiones al cambiar la clave.** Quien estaba
+  adentro con la anterior seguía adentro; `password/change`, `password/reset` y los códigos sí las cerraban. Ahora el
+  Service que genera `mk:make:auth-user` las cierra en `afterUpdate()`. Si uno se cambia la propia, queda sólo la sesión
+  que hizo el cambio, con su refresh.
+- **`password: null` en ese mismo endpoint era un 500** (columna NOT NULL), aunque el request generado lo admite, y una
+  clave de puros espacios se guardaba y dejaba a ese usuario sin poder entrar. Las dos significan ahora «no la cambie»
+  (`beforeUpdate()`).
+
+### Added
+
+- `TokenIssuer::revokeOtherTokens($user, $actor)`: cierra las sesiones de `$user` menos la que usa `$actor` en el pedido.
+  Es la regla que ya tenía `BaseAuthController::revokeOtherTokens()`, que ahora la llama.
+
+**⚠️ Un Service ya generado no se regenera**: copiá del stub `auth-user/admin-service.stub` las líneas de la clave en
+`beforeUpdate()` y `afterUpdate()`, y el `use Mk\Director\Auth\Services\TokenIssuer;` (sin él, cada cambio de clave es un
+500). No mira `mk_director.auth.password_change.revoke_other_sessions`: esa opción es sólo de `password/change` y del
+código; acá las sesiones se cierran siempre.
+
+## [UNRELEASED] — `file_storage.auto_url` convierte de verdad en un CRUD
+
+### Fixed
+
+- **`FileStoragePlugin` no convertía nada en un CRUD.** `auto_url` recorría la respuesta con `foreach`, y `CRUDSmart`
+  no le entrega un array: le entrega el paginador crudo (index), un Resource (show, store, update), una colección de
+  Resources (alta masiva) o el modelo. `foreach` sobre un modelo Eloquent no llega a sus atributos: los cuatro
+  endpoints respondían la ruta relativa guardada, con `auto_url: true` o sin la key (el default es `true`), sin error.
+  Ahora la columna sale como URL (firmada en un disk privado) en todas esas formas. Se responde con una copia: el
+  modelo que el controller sigue usando conserva la ruta.
+
+### ⚠️ Cambia lo que reciben los frentes
+
+- Todo controller con `plugins_config.file_storage` y sin `'auto_url' => false` pasa a responder **la URL** en la
+  columna del archivo (`avatar`, `photo`, `path`…) donde antes respondía la ruta relativa. Un front que armaba la URL
+  a mano a partir de esa ruta tiene que dejar de hacerlo, o el controller tiene que declarar `'auto_url' => false`.
+- Los accessors `*_url` que pasan por `MkStorage::url()` no cambian: devuelve tal cual lo que ya es una URL. Uno que
+  llame a `Storage::disk()->url($this->columna)` dentro de un Resource arma una URL doble: pasarlo a `MkStorage::url()`.
+- En un `update`, si el cliente devuelve como texto la URL que recibió en esa columna (el eco de `auto_url`), se
+  ignora y la ruta guardada queda como está. Sólo el eco: otra URL o cualquier otro texto se escribe como antes.
+- Un export (`ExportConfig`) que incluya una columna de archivo pasa a llevar la URL, firmada y con vencimiento en un
+  disk privado. Para exportar la ruta, `'auto_url' => false` o una columna calculada.
+
+## [UNRELEASED] — Login: un correo inexistente ya no tarda el doble
+
+- **Fix (seguridad): el login delataba por el reloj qué correos tienen cuenta.** Un correo
+  inexistente compara contra un hash descartable (`dummyPasswordHash()`), que salía de un
+  `Hash::make()` guardado en un `static`. PHP vacía los `static` al terminar cada request, así
+  que cada correo inexistente pagaba `make` + `check`: medido 458 ms contra 251 ms de una clave
+  mala. Ahora el hash se arma con el encabezado de la config (algoritmo y costo) y bytes al azar,
+  sin calcular nada: los dos casos pagan un solo `check`. Mismo contrato HTTP. Un driver propio
+  sigue usando `make`.
+
+## [UNRELEASED] — Auth: el `guard` de un rol no se toma del body
+
+- **Fix (seguridad): el `RoleController` generado sólo ve los roles de los scopes que declara.** La
+  tabla `roles` es de todos los scopes y el CRUD la leía entera: con `{scope}.roles.update`, el rol
+  de cualquier otro scope se listaba y se alcanzaba por id, y aceptaba abilities de ese scope que el
+  actor no tenía. Ahora el controller tiene `$roleGuards` (por defecto, sólo su scope): el rol de un
+  scope que no está ahí no se lista y da 404 al verlo, editarlo, sincronizarlo o borrarlo, ni con
+  `*`; y en el alta el `guard` del body sólo vale si está en esa lista (si no, es el scope del
+  controller). `mk:make:auth-user <Scope> --managed-by=<Manager>` suma el scope a `$roleGuards` del
+  `RoleController` del manager, o avisa el paso manual si ese controller es anterior. **⚠️ Un
+  controller ya generado no se regenera**: copiá `$roleGuards`, `constrainQuery()` e
+  `inputParaEscritura()` del stub, y poné en la lista los scopes que ese controller administra.
+- **Feature: `CRUDSmart::constrainQuery($query, $request)`.** Gancho del controller, vacío por
+  defecto, para limitar las filas que administra cuando su tabla es compartida. Corre en el
+  listado, en `show()` y en `findScopedOrFail()` (el lookup de `update()` y `destroy()`), después de
+  los `beforeQuery` de los plugins; no corre cuando `findScopedOrFail()` carga otro modelo.
+- **Fix (seguridad): el `RoleController` que genera `mk:make:auth-user` pone él el `guard` del rol.**
+  En el alta es el scope del controller, mande lo que mande el body (también en un alta en lote), y
+  la edición no lo cambia. Antes `guard` era un campo más del `$fillable`: con sólo
+  `{scope}.roles.create`, `POST /roles {"guard":"customer"}` creaba un rol de otro scope, y ese rol
+  aceptaba abilities de ese scope que el actor no tenía, porque `AccessGrantGuard` lee un rol de otro
+  scope como un recurso administrado. Sin `guard`, el rol quedaba con el default de la columna
+  (`web`), que no es ningún scope. **⚠️ Un controller ya generado no se regenera**: copiá
+  `inputParaEscritura()` de `auth-user/role-controller.stub` a `Http/Controllers/RoleController.php`
+  de cada scope. Si ese controller administra roles de varios scopes, validá el `guard` contra la
+  lista de los que administra (`in:admin,member`) en el alta y en la edición.
+  Los roles ya creados con un `guard` ajeno o con `web` siguen en la base con sus abilities, y la
+  edición ya no los corrige: revisalos con
+  `SELECT id, name, guard FROM roles WHERE guard NOT IN (<scopes del proyecto>)`.
+
+## [UNRELEASED] — Tenancy: cruzar de tenant exige membresía o permiso explícito
+
+- **⚠️ BC — un usuario SIN tenant ya no pasa `TenantMembershipGate` con cualquier `X-Tenant-ID`.**
+  Antes, un usuario con `getTenantId()` null (por ejemplo el que crea
+  `mk:auth:create-super-admin --without-tenant`) operaba en el tenant que mandara. Ahora el gate deja
+  actuar en el tenant T del request sólo si (1) T es el tenant del usuario, (2)
+  `belongsToTenant(T)` dice que sí, o (3) el usuario tiene la ability
+  `mk_director.tenant.cross_tenant_ability` (default `tenancy.any`, env
+  `MK_TENANT_CROSS_TENANT_ABILITY`) **por nombre exacto**, por rol o grant directo. Si no, 403
+  `ERR_TENANT_MISMATCH`, con o sin tenant propio. `*` y `tenancy.*` no la cubren: con roles por
+  tenant el dueño de un tenant tiene `*` dentro de su tenant. **Migración**: a cada usuario que
+  deba navegar tenants, `php artisan mk:auth:grant <scope> <login> --abilities=tenancy.any` (o
+  `giveAbilityTo('tenancy.any')`, o la ability en un rol de la plataforma).
+- **Feature: `HasTenantMembership::belongsToTenant($tenantId)`.** Por defecto compara con el tenant
+  propio (como string; sin tenant, false). Un proyecto con usuarios en varios tenants lo
+  sobreescribe para leer su tabla de membresías, y el usuario pasa el gate en esos tenants.
+- **Cambio: `MkMultiTenantPlugin` sigue la misma regla** (`TenantMembershipGate::allows()`, pública):
+  usa el tenant del `TenantContext` sólo si el usuario puede actuar ahí; si no, el suyo. Un usuario
+  sin tenant y sin el permiso no resuelve nada (401 en `strict_mode`), como antes de la entrada de
+  abajo. Un usuario con tenant y `tenancy.any` (o miembro) ahora opera en el tenant del header.
+- **Quién otorga `tenancy.any`.** `AccessGrantGuard` exige tenerla por **nombre exacto** para darla o
+  quitarla como grant directo, para asignar o quitar un rol que la tiene, para meterla o sacarla de
+  un rol (también con `*`: el atajo de `*` ya no la saltea), y para crear, renombrar a ella o borrar
+  la ability → 403 `ERR_ACCESS_NOT_HELD`. Con un tenant en el contexto nadie la otorga, ni quien la
+  tiene → 403 `ERR_PLATFORM_ABILITY`. Así el dueño de un tenant (con `*`) no se la da a los suyos.
+  La consola (`mk:auth:grant`, seeders) no tiene actor y la otorga: es el camino del operador para
+  darla la primera vez.
+- **`mk:prune-abilities`** cuenta la ability de cruzar tenants como viva (no la poda ni con
+  `--incluir-otorgadas`). **`mk:auth:create-super-admin --without-tenant`** ya no avisa que el usuario
+  ve todos los tenants: avisa que recibe 403 hasta tener la ability y cómo dársela.
+- Usuarios sin `HasTenantMembership`: sin cambios (LAR-05, `ERR_TENANT_MEMBERSHIP_REQUIRED`,
+  allowlist). Tests: `tests/Unit/Tenancy/TenantMembershipGateCrossTenantTest.php`,
+  `tests/Unit/Tenancy/MkMultiTenantPluginContextTest.php`,
+  `tests/Feature/Tenancy/TenantIsolationMiddlewareChainTest.php`,
+  `tests/Feature/Auth/AccessGrantGuardTest.php`, `tests/Feature/Auth/AuthGrantCommandTest.php`,
+  `tests/Feature/Console/CrossTenantAbilityCommandsTest.php`.
+
+## [UNRELEASED] — Tenancy: la columna del tenant se llena desde el contexto al crear
+
+- **Feature: `HasTenantScope` llena la columna del tenant al crear.** En un modelo que optó
+  (`protected static bool $usesTenant = true`) y con `mk_director.tenant.enabled`, el evento
+  `creating` pone en `getTenantKey()` el tenant del `TenantContext` (el `X-Tenant-ID` ya resuelto
+  por `TenantResolver` y validado contra el usuario por `TenantMembershipGate`, o el de un
+  `TenantContext::run()` en un job o comando). Sólo si la columna vino vacía (`null` o `''`): un
+  valor explícito nunca se pisa. Sin tenant en el contexto no hace nada (el `strict` y el
+  `fail_closed` se resuelven en otro lado). Antes nada llenaba la columna: la fila nacía sin
+  tenant salvo que el código la copiara a mano. Tests:
+  `tests/Feature/Tenancy/HasTenantScopeFillOnCreateTest.php`.
+- **Cambio: `MkMultiTenantPlugin` usa el `TenantContext` para un usuario sin tenant.**
+  `resolveTenantId()` sigue usando el tenant del usuario (`getTenantId()`, después la columna
+  legacy). Sólo si el usuario no tiene tenant (un super-admin) usa el del contexto, o sea el
+  `X-Tenant-ID`; antes recibía 401. (Reemplazado por la entrada de arriba: ahora exige
+  membresía o `tenancy.any`.) El tenant del usuario
+  gana siempre porque el contexto es el header crudo: `TenantResolver` lo pone antes de autenticar
+  y sólo `mk.auth` lo compara con el usuario. Sin usuario autenticado sigue sin resolver nada, así
+  que el 401 de `strict_mode`, el 401 del `beforeDelete` y la lista cerrada de columnas quedan
+  igual.
+  Tests: `tests/Unit/Tenancy/MkMultiTenantPluginContextTest.php`.
+
 ## [UNRELEASED] — `mk-studio:perf`: el borrado de la base temporal no depende del autovacuum
 
 - **Fix: `mk-studio:perf` fallaba de forma intermitente en PostgreSQL con un rol que no es

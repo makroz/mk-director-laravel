@@ -107,3 +107,15 @@ test('HasTenantMembership: cast integer tenant ids remain as-is (no PHP int conv
     // The tenant id type contract is enforced by TenantResolver (string|int|null).
     expect($user->getTenantId())->toBe(123);
 });
+test('HasTenantMembership: belongsToTenant by default is the own tenant, compared as strings', function () {
+    $user = new TenantUserDefault(['client_id' => '42']);
+
+    expect($user->belongsToTenant('42'))->toBeTrue()
+        ->and($user->belongsToTenant(42))->toBeTrue()
+        ->and($user->belongsToTenant('43'))->toBeFalse();
+});
+
+test('HasTenantMembership: belongsToTenant is false for a user without tenant', function () {
+    expect((new TenantUserDefault())->belongsToTenant('42'))->toBeFalse()
+        ->and((new TenantUserDefault(['client_id' => '']))->belongsToTenant(''))->toBeFalse();
+});

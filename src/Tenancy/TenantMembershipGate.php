@@ -80,19 +80,23 @@ class TenantMembershipGate
             return null;
         }
 
-        // R2-004: el token del tenant A no puede operar sobre el tenant B.
+        // R2-004 + S6b: el token del tenant A no opera sobre el tenant B salvo
+        // que el usuario pertenezca a B o tenga el permiso de cruzar tenants
+        // ({@see allows()}). Un usuario SIN tenant tampoco pasa sin eso: antes
+        // pasaba con cualquier header. Mismo código, ERR_TENANT_MISMATCH: el
+        // modelo sí prueba membresía (tiene `getTenantId()`) y la respuesta es
+        // "no es tu tenant"; ERR_TENANT_MEMBERSHIP_REQUIRED queda para el
+        // modelo sin el trait (un error de cableado del consumer).
         if (method_exists($user, 'getTenantId')) {
-            $userTenantId = $user->getTenantId();
-
-            if ($userTenantId !== null && (string) $userTenantId !== (string) $tenantId) {
-                return $this->errorResponse(
-                    403,
-                    'ERR_TENANT_MISMATCH',
-                    'Tenant context does not match the authenticated user.',
-                );
+            if ($this->allows($user, $tenantId)) {
+                return null;
             }
 
-            return null;
+            return $this->errorResponse(
+                403,
+                'ERR_TENANT_MISMATCH',
+                'Tenant context does not match the authenticated user.',
+            );
         }
 
         // LAR-05: un usuario autenticado SIN el trait HasTenantMembership no
@@ -108,6 +112,66 @@ class TenantMembershipGate
         }
 
         return null;
+    }
+
+    /**
+     * ¿Puede `$user` actuar en `$tenantId`? LA regla de cruzar tenants (S6b);
+     * la usan este gate y `MkMultiTenantPlugin`, así que no se duplica.
+     *
+     *  1. Es su propio tenant (`getTenantId()`, comparado como string).
+     *  2. `belongsToTenant($tenantId)` dice que sí (por defecto, sólo su propio
+     *     tenant; un proyecto lo sobreescribe para leer su tabla de membresías).
+     *  3. Tiene la ability `mk_director.tenant.cross_tenant_ability` (default
+     *     `tenancy.any`) por NOMBRE EXACTO, por rol o grant directo.
+     *
+     * 🔴 POR QUÉ NOMBRE EXACTO Y NO `canMk()`. `canMk()` acepta `*`, y con roles
+     * por tenant el dueño de un tenant tiene `super-admin` con `*` DENTRO de su
+     * tenant: con `canMk()` cada dueño navegaría todos los tenants. Y, a
+     * diferencia de `canMk()`, no mira las abilities del token de Sanctum (un
+     * token sin abilities explícitas es `['*']`). Así que el `super-admin` NO
+     * cruza tenants por ser super-admin: hay que darle `tenancy.any` a él
+     * (grant directo) o a un rol de la PLATAFORMA. Con `roles_per_tenant`, un
+     * rol de otro tenant no se ve con el header de B: no sirve para cruzar.
+     */
+    public function allows(object $user, string|int $tenantId): bool
+    {
+        $own = method_exists($user, 'getTenantId') ? $user->getTenantId() : null;
+
+        if ($own !== null && (string) $own === (string) $tenantId) {
+            return true;
+        }
+
+        if (method_exists($user, 'belongsToTenant') && $user->belongsToTenant($tenantId)) {
+            return true;
+        }
+
+        return self::holdsCrossTenantAbility($user);
+    }
+
+    /**
+     * El nombre de la ability de cruzar tenants
+     * (`mk_director.tenant.cross_tenant_ability`), o null si está vacío
+     * (nadie cruza por permiso). Lo leen también `AccessGrantGuard` (quién la
+     * otorga) y `mk:prune-abilities` (no se poda).
+     */
+    public static function crossTenantAbility(): ?string
+    {
+        $name = (string) config('mk_director.tenant.cross_tenant_ability', 'tenancy.any');
+
+        return $name === '' ? null : $name;
+    }
+
+    /**
+     * ¿`$user` tiene la ability de cruzar tenants por NOMBRE EXACTO (roles +
+     * grants directos)? `*` y `tenancy.*` no cuentan: ver {@see allows()}.
+     */
+    public static function holdsCrossTenantAbility(object $user): bool
+    {
+        $ability = self::crossTenantAbility();
+
+        return $ability !== null
+            && method_exists($user, 'getEffectiveAbilities')
+            && in_array($ability, $user->getEffectiveAbilities(), true);
     }
 
     public function enabled(): bool

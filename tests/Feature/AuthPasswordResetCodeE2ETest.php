@@ -20,6 +20,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Facade;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Translation\ArrayLoader;
 use Illuminate\Translation\Translator;
 use Illuminate\Validation\Factory as ValidationFactory;
@@ -248,7 +249,7 @@ it('E2E reset: confirm with an unknown email returns the generic 422, not a dist
     $response = $controller->confirmPasswordResetCode($confirm);
 
     expect($response->getStatusCode())->toBe(422);
-    expect(json_decode((string) $response->getContent(), true)['message'])->toBe('Código inválido.');
+    expect(json_decode((string) $response->getContent(), true)['message'])->toBe('Código inválido o expirado. Revise el código o solicite uno nuevo.');
 });
 
 // ── wrong PIN → 422 generic, password unchanged ───────────────────────────────
@@ -271,24 +272,161 @@ it('E2E reset: wrong PIN returns 422 and does not change the password', function
     expect($user->fresh()->password)->toBe('old-hash');
 });
 
-// ── expired code → 410 ────────────────────────────────────────────────────────
+// ── [SECURITY] no refusal tells whether the account exists ───────────────────
 
-it('E2E reset: expired code is rejected with 410', function () {
+/** Cuenta las operaciones caras del hasher: son las que se ven con un reloj. */
+final class ResetCountingHasher
+{
+    public int $hashes = 0;
+
+    public function __construct(private readonly object $inner) {}
+
+    public function check(mixed ...$args): bool
+    {
+        $this->hashes++;
+
+        return $this->inner->check(...$args);
+    }
+
+    public function make(mixed ...$args): string
+    {
+        $this->hashes++;
+
+        return $this->inner->make(...$args);
+    }
+
+    public function __call(string $method, array $args): mixed
+    {
+        return $this->inner->{$method}(...$args);
+    }
+}
+
+/** @return array{0: JsonResponse, 1: int} la respuesta y cuántos hashes costó */
+function resetCall(string $method, array $body): array
+{
+    $counting = new ResetCountingHasher(new HashManager(app()));
+    Hash::swap($counting);
+    $response = (new ResetConcreteAuthController)->{$method}(Request::create('/x', 'POST', $body));
+    Hash::swap(new HashManager(app()));
+
+    return [$response, $counting->hashes];
+}
+
+it('🔴 confirm: every refusal is the same answer at the same cost as an unknown email', function (?array $row, string $code) {
     bootResetCodeE2EContainer();
     Event::fake([AuthEvent::class]);
 
-    $controller = new ResetConcreteAuthController;
     $user = seedResetUser('amy@example.com');
-    $controller->requestPasswordResetCode(Request::create('/x', 'POST', ['email' => 'amy@example.com']));
-    DB::table('verification_codes')->where('identifier', (string) $user->id)->update(['expires_at' => now()->subMinute()]);
+    if ($row !== null) {
+        (new ResetConcreteAuthController)->requestPasswordResetCode(
+            Request::create('/x', 'POST', ['email' => 'amy@example.com']),
+        );
+        $sent = collect(Event::dispatched(AuthEvent::class))->first()[0]->payload['code'];
+        $code = $code === 'right' ? $sent : ($sent === '000000' ? '000001' : '000000');
+        DB::table('verification_codes')->where('identifier', (string) $user->id)->update($row + ['purpose' => 'password_reset']);
+    }
+    $body = ['code' => $code, 'password' => 'newSecret123', 'password_confirmation' => 'newSecret123'];
 
-    $confirm = Request::create('/x', 'POST', [
+    [$ghost, $ghostCost] = resetCall('confirmPasswordResetCode', ['email' => 'ghost@example.com'] + $body);
+    [$real, $realCost] = resetCall('confirmPasswordResetCode', ['email' => 'amy@example.com'] + $body);
+
+    expect($real->getStatusCode())->toBe(422);
+    expect($real->getContent())->toBe($ghost->getContent());
+    expect([$ghostCost, $realCost])->toBe([1, 1]);
+    $answer = json_decode((string) $real->getContent(), true);
+    expect($answer['message'])->toBe('Código inválido o expirado. Revise el código o solicite uno nuevo.');
+    expect($answer['__extraData']['code'])->toBe('ERR_VALIDATION');
+    expect(array_keys($answer['__extraData']['errors']))->toBe(['code']);
+    expect($user->fresh()->password)->toBe('old-hash');
+})->with([
+    'never asked for a code' => [null, '123456'],
+    'wrong code' => [[], 'wrong'],
+    'expired, with the right code' => [['expires_at' => '2000-01-01 00:00:00'], 'right'],
+    'locked, with the right code' => [['attempts' => 5], 'right'],
+    'already used' => [['consumed_at' => '2000-01-01 00:00:00'], 'right'],
+]);
+
+it('🔴 request: an unknown email and a throttled account cost the same as a sent code', function () {
+    bootResetCodeE2EContainer();
+    Event::fake([AuthEvent::class]);
+    seedResetUser('amy@example.com');
+    seedResetUser('other-scope@example.com', 'another');
+
+    $costs = [];
+    foreach (['amy', 'amy', 'ghost', 'other-scope'] as $name) {
+        [$response, $costs[]] = resetCall('requestPasswordResetCode', ['email' => "{$name}@example.com"]);
+        $answers[] = $response->getContent();
+    }
+
+    // Control: sólo el primer pedido manda un código; el segundo de amy ya está frenado.
+    Event::assertDispatchedTimes(AuthEvent::class, 1);
+    expect($costs)->toBe([1, 1, 1, 1]);
+    expect(array_unique($answers))->toHaveCount(1);
+});
+
+it('🔴 the token flow (forgot + reset) costs the same with and without an account', function () {
+    $capsule = bootResetCodeE2EContainer();
+    Event::fake([AuthEvent::class]);
+    $capsule->getConnection()->getSchemaBuilder()->create('test_password_reset_tokens', function ($table) {
+        $table->string('email')->primary();
+        $table->string('token');
+        $table->timestamp('created_at')->nullable();
+    });
+    $user = seedResetUser('amy@example.com');
+
+    [$ghost, $ghostCost] = resetCall('forgotPassword', ['email' => 'ghost@example.com']);
+    [$real, $realCost] = resetCall('forgotPassword', ['email' => 'amy@example.com']);
+    expect([$ghostCost, $realCost])->toBe([1, 1]);
+    expect($real->getContent())->toBe($ghost->getContent());
+
+    $body = ['token' => 'nope', 'password' => 'newSecret123', 'password_confirmation' => 'newSecret123'];
+    [$ghost, $ghostCost] = resetCall('resetPassword', ['email' => 'ghost@example.com'] + $body);
+    [$real, $realCost] = resetCall('resetPassword', ['email' => 'amy@example.com'] + $body);
+    expect([$ghostCost, $realCost])->toBe([1, 1]);
+    expect([$real->getStatusCode(), $real->getContent()])->toBe([422, $ghost->getContent()]);
+
+    // Control: con el token de verdad, el flujo sigue andando.
+    $body['token'] = collect(Event::dispatched(AuthEvent::class))->first()[0]->payload['token'];
+    [$done] = resetCall('resetPassword', ['email' => 'amy@example.com'] + $body);
+    expect($done->getStatusCode())->toBe(200);
+    expect($user->fresh()->password)->toBe('newSecret123');
+});
+
+it('🔴 two requests at once with the same reset token: only one sets its password', function () {
+    $capsule = bootResetCodeE2EContainer();
+    Event::fake([AuthEvent::class]);
+    $capsule->getConnection()->getSchemaBuilder()->create('test_password_reset_tokens', function ($table) {
+        $table->string('email')->primary();
+        $table->string('token');
+        $table->timestamp('created_at')->nullable();
+    });
+    $user = seedResetUser('amy@example.com');
+    $controller = new ResetConcreteAuthController;
+    $controller->forgotPassword(Request::create('/x', 'POST', ['email' => 'amy@example.com']));
+    $token = collect(Event::dispatched(AuthEvent::class))->first()[0]->payload['token'];
+    $reset = fn (string $password) => $controller->resetPassword(Request::create('/x', 'POST', [
         'email' => 'amy@example.com',
-        'code' => '123456',
-        'password' => 'newSecret123',
-        'password_confirmation' => 'newSecret123',
-    ]);
-    expect($controller->confirmPasswordResetCode($confirm)->getStatusCode())->toBe(410);
+        'token' => $token,
+        'password' => $password,
+        'password_confirmation' => $password,
+    ]));
+
+    // The rival runs whole when the first request has accepted the token and has not written yet.
+    $rival = null;
+    ResetTestUser::retrieved(function () use (&$rival, $reset) {
+        if ($rival === null) {
+            $rival = 'running';
+            $rival = $reset('rivalSecret123');
+        }
+    });
+    $late = $reset('lateSecret123');
+
+    expect($rival->getStatusCode())->toBe(200);
+    expect($late->getStatusCode())->toBe(422);
+    expect(json_decode((string) $late->getContent(), true)['__extraData']['code'])->toBe('ERR_VALIDATION');
+    expect($user->fresh()->password)->toBe('rivalSecret123');
+    $done = collect(Event::dispatched(AuthEvent::class))->filter(fn ($e) => $e[0]->type === 'auth.password_reset.success');
+    expect($done)->toHaveCount(1);
 });
 
 // ── the plaintext PIN never appears in the request response body ──────────────

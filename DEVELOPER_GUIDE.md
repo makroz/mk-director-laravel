@@ -1002,6 +1002,7 @@ php artisan mk:make:auth-user Admin --login-field=ci --with-auth-rbac
         'reset' => env('MK_AUTH_RATE_LIMIT_RESET', '3,1'),
         'refresh' => env('MK_AUTH_RATE_LIMIT_REFRESH', '20,1'),
         'register' => env('MK_AUTH_RATE_LIMIT_REGISTER', '3,1'), // sólo con --with-register
+        'password_change' => env('MK_AUTH_RATE_LIMIT_PWD_CHANGE', '5,10'), // por cuenta, lo cuenta el controller
     ],
     // v1.6.0-rc4 (R-PKG-014 BUG-07 fix): rotación de refresh tokens.
     // Es el default global: cada scope la pisa con `rotatesRefreshTokens()` (§ 3.23).
@@ -2608,7 +2609,7 @@ Ver §5.4 (`plugins`/`plugins_config`) para el detalle completo del fix — el s
 
 > **Source**: SDD `2026-07-15-profile-edit-password-otp`. Feature aditivo/BC-safe. Habilita cambio de contraseña vía PIN de un solo uso enviado por email (sin exigir `current_password`) y amplía la edición de perfil a `email` + `avatar`.
 
-El flujo clásico `password/change` exige `current_password` como prueba de identidad. Este flujo alternativo la reemplaza por un **PIN de 6 dígitos** que el paquete emite y despacha por evento para que el consumer lo mande por email. Es el patrón "olvidé mi contraseña estando logueado" / "confirmá con el código que te enviamos".
+El flujo clásico `password/change` exige `current_password` como prueba de identidad, con un tope de pedidos **por cuenta** (`rate_limits.password_change`, default `5,10`: cinco cada diez minutos, entren o no; después, el mismo `429` con `Retry-After` de las rutas con `throttle:`). Lo cuenta `BaseAuthController::throttlePasswordChange()`, no un `throttle:` de ruta: rige también en los scopes ya generados, sin tocar sus rutas. Sin él, un token robado alcanzaba para adivinar la contraseña. Este flujo alternativo la reemplaza por un **PIN de 6 dígitos** que el paquete emite y despacha por evento para que el consumer lo mande por email. Es el patrón "olvidé mi contraseña estando logueado" / "confirmá con el código que te enviamos".
 
 #### 3.18.1 Nuevos endpoints
 
@@ -2685,6 +2686,7 @@ Todo env-overridable:
 
 | Clave | Default | Env |
 |---|---|---|
+| `rate_limits.password_change` | `'5,10'` | `MK_AUTH_RATE_LIMIT_PWD_CHANGE` |
 | `rate_limits.password_code_request` | `'3,10'` | `MK_AUTH_RATE_LIMIT_PWD_CODE_REQ` |
 | `rate_limits.password_code_confirm` | `'5,10'` | `MK_AUTH_RATE_LIMIT_PWD_CODE_CONFIRM` |
 | `otp.length` | `6` (rango `4..6`) | `MK_AUTH_OTP_LENGTH` |
@@ -2707,22 +2709,22 @@ A diferencia de §3.18 (usuario autenticado, el PIN es una segunda prueba sobre 
 | Endpoint | Método base | Body | Éxito | Errores |
 |---|---|---|---|---|
 | `POST password/reset/code/request` | `BaseAuthController::requestPasswordResetCode()` | `{<loginField>}` (ej. `email`) | `200` genérico (ver abajo) | — (nunca 429 por cuenta) |
-| `POST password/reset/code/confirm` | `confirmPasswordResetCode()` | `{<loginField>, code, password, password_confirmation}` | `200` `data: true` | `410` `ERR_CODE_EXPIRED` · `423` `ERR_CODE_LOCKED` · `422` `ERR_VALIDATION` `"Código inválido."` |
+| `POST password/reset/code/confirm` | `confirmPasswordResetCode()` | `{<loginField>, code, password, password_confirmation}` | `200` `data: true` | `422` `ERR_VALIDATION`, el mismo para todo rechazo |
 
 **`POST password/reset/code/request`** — recibe el `loginField` (típicamente `email`). Emite un PIN nuevo (`EmailOtpService` con `purpose='password_reset'`) y despacha `auth.password_reset_code.requested` con payload `{scope, user_id, code, expires_at, ip}` (`code` = PIN en plano, ver aviso en §3.18.5).
 
 > **Anti-enumeration**: SIEMPRE devuelve un `200` genérico — `"Si el {loginField} existe, recibirá un código para restablecer su contraseña."` — exista o no la cuenta, **y también cuando el throttle a nivel cuenta dispararía** (`isRequestThrottled` NO emite `429` acá: el corte de cuenta es **silencioso**, para no filtrar existencia). El abuso por IP lo corta el `throttle:` de ruta (default `3,10`), que es **por IP** y por eso no revela si la cuenta existe.
 
-**`POST password/reset/code/confirm`** — validación: `code` `required|string`; `password` `required|string|min:8|max:255|confirmed`. Resuelve el usuario por `loginField`. `EmailOtpService::verify(purpose='password_reset')` es la **fuente única** del verdict; el controller solo mapea enum → HTTP:
+**`POST password/reset/code/confirm`** — validación: `code` `required|string`; `password` `required|string|min:8|max:255|confirmed`. Resuelve el usuario por `loginField` y verifica con `EmailOtpService::verify(purpose='password_reset')`:
 
-| Verdict | HTTP | Código | Mensaje |
+| Caso | HTTP | Código | Mensaje |
 |---|---|---|---|
-| `Confirmed` | `200` | — | `data: true` |
-| `Expired` | `410` | `ERR_CODE_EXPIRED` | — |
-| `Locked` | `423` | `ERR_CODE_LOCKED` | — |
-| `Invalid` / `NotFound` / usuario desconocido | `422` | `ERR_VALIDATION` | `"Código inválido."` (genérico) |
+| Código correcto | `200` | — | `data: true` |
+| Código incorrecto, vencido, bloqueado por intentos, ya usado o nunca pedido; cuenta desconocida o inactiva | `422` | `ERR_VALIDATION` (`errors.code`) | `"Código inválido o expirado. Revise el código o solicite uno nuevo."` |
 
-> **Anti-enumeration + anti-oracle**: un email desconocido colapsa al **MISMO** `422` genérico que un código equivocado — nunca revela si la cuenta existe ni si tenía un código vivo.
+> 🔴 **Ningún rechazo dice si la cuenta existe.** Sólo una cuenta real puede tener un código vencido o bloqueado, así que el `410` y el `423` de §3.18.1 acá no salen (salían hasta 2026-12-16): un front que los esperaba en esta ruta recibe el `422` y alcanza con mostrar su `message`. El flujo autenticado los conserva.
+>
+> **Tampoco lo dice el reloj.** Estas cuatro rutas públicas (`password/forgot`, `password/reset` y las dos del código) pagan un hash en cada salida, también cuando no hay cuenta, código ni token. Lo que el paquete no puede igualar es el listener que manda el correo: si corre en la misma request, la cuenta real tarda más. 🔴 **Ponelo en cola** (`ShouldQueue`).
 
 En éxito corre dentro de `DB::transaction`: `setAuthPassword()` (ver §3.18.4) y **revoca TODOS los tokens Sanctum** del usuario — un reset lo **desloguea en todos lados** (no hay `currentAccessToken` en el flujo no autenticado). Luego despacha `auth.password_reset.success`. Throttle de ruta default `5,10`.
 
@@ -2856,9 +2858,9 @@ php artisan mk:auth:create-super-admin --scope=admin --tenant=<id|slug> \
 🔴 **El comando escribía la fila sin tocar la columna de tenant.** En un scope
 generado con `--multi-tenant` esa columna sale `nullable`, así que el primer
 usuario —el que tiene la ability `*`— quedaba con tenant **nulo** y nadie se
-enteraba. Y un usuario sin tenant es exactamente el que `TenantMembershipGate`
-deja pasar con **cualquier** `X-Tenant-ID`: el gate sólo compara cuando
-`getTenantId()` no es null, con null devuelve "seguí". Del otro lado, en cuanto
+enteraba. Y un usuario sin tenant era exactamente el que `TenantMembershipGate`
+dejaba pasar con **cualquier** `X-Tenant-ID` (hoy da 403 salvo que tenga la
+ability `tenancy.any`: ver «Cruzar de tenant» más abajo). Del otro lado, en cuanto
 el consumidor endurece la columna a `NOT NULL`, el comando muere con un
 `SQLSTATE[23502]` crudo que no dice qué falta.
 
@@ -2882,9 +2884,9 @@ La forma manda: **la columna existe o no existe**.
   **avisando** que no se pudo verificar.
 - **`--without-tenant`**: opt-in explícito al usuario sin tenant, y **sólo si la
   columna admite null**. Con `NOT NULL` se niega apuntando a `--tenant`, en vez
-  de dejar que la base tire el `23502`. Cuando procede, el aviso nombra el
-  riesgo concreto: ese usuario pasa el `TenantMembershipGate` con cualquier
-  `X-Tenant-ID`.
+  de dejar que la base tire el `23502`. Ese usuario no opera en ningún tenant
+  hasta que se le dé `tenancy.any` (ver «Cruzar de tenant»): el
+  `TenantMembershipGate` le da 403 con cualquier `X-Tenant-ID`.
 - **Idempotencia**: segunda corrida con el MISMO tenant → "No se creó nada",
   como siempre. Con OTRO tenant → se **niega**. El login es único global, así
   que "el mismo email en otro tenant" no es un usuario nuevo: es el mismo
@@ -2898,6 +2900,47 @@ La forma manda: **la columna existe o no existe**.
 columna de tenant falla hasta que agregue `--tenant=`. Es el punto: antes pasaba
 creando un usuario sin tenant. Y los usuarios ya creados así no se tocan —
 revisalos con `select id, <loginField> from <tabla> where <columna> is null`.
+
+##### Cruzar de tenant (`belongsToTenant()` y `tenancy.any`)
+
+`TenantMembershipGate` (en `mk.auth`) deja a un usuario con `getTenantId()`
+actuar en el tenant T del request sólo si:
+
+1. T es su propio tenant;
+2. `belongsToTenant(T)` dice que sí: por defecto compara con su propio tenant;
+   un proyecto con usuarios en varios tenants lo sobreescribe en el modelo para
+   leer su tabla de membresías;
+3. tiene la ability `mk_director.tenant.cross_tenant_ability` (default
+   `tenancy.any`, env `MK_TENANT_CROSS_TENANT_ABILITY`) **por nombre exacto**,
+   por rol o grant directo.
+
+Si no, 403 `ERR_TENANT_MISMATCH`, también para un usuario **sin** tenant (antes
+pasaba con cualquier header). `*` y `tenancy.*` **no** cuentan: con roles por
+tenant, el dueño de un tenant tiene `super-admin` con `*` dentro de SU tenant, y
+con `canMk()` cada dueño navegaría todos. Tampoco cuentan las abilities del token.
+Así que un super-admin de la plataforma cruza tenants sólo si se le da:
+
+```bash
+php artisan mk:auth:grant admin root@example.com --abilities=tenancy.any
+```
+
+o con `$user->giveAbilityTo('tenancy.any')`, o agregándola a un rol de la
+plataforma (`tenant_id` null).
+
+**Quién la otorga.** Por HTTP, `AccessGrantGuard` sólo deja darla, quitarla,
+asignar o quitar un rol que la tiene, meterla o sacarla de un rol, y crearla,
+renombrar a ella o borrarla, a quien la tiene **por nombre exacto** (`*` no
+alcanza: si no, el dueño de un tenant se la daría a los suyos) → si no, 403
+`ERR_ACCESS_NOT_HELD`. Y nunca con un tenant en el contexto, ni quien la tiene
+→ 403 `ERR_PLATFORM_ABILITY`. La consola (`mk:auth:grant`, seeders) no tiene
+actor y la otorga: es el camino del operador para darla la primera vez.
+`mk:prune-abilities` no la poda, ni con `--incluir-otorgadas`.
+
+`MkMultiTenantPlugin` sigue la misma regla
+(`TenantMembershipGate::allows()`): usa el tenant del header sólo si el usuario
+puede actuar ahí; si no, el suyo, y sin tenant propio nada (401 en `strict_mode`).
+Un usuario **sin** `HasTenantMembership` sigue con LAR-05
+(`ERR_TENANT_MEMBERSHIP_REQUIRED` en strict, salvo la allowlist).
 
 
 #### 3.19.5 Modelo, migración y rutas generadas
@@ -3141,7 +3184,9 @@ Sin eso, un código interceptado sirve los segundos que le quedan de vida —has
 90 con la ventana—, que es justo lo que necesita quien lo leyó de un log o de un
 hombro. El sellado del paso va en la misma función que valida el código, no del
 lado del caller: un endpoint nuevo que se olvidara dejaría el mismo código
-sirviendo toda su ventana.
+sirviendo toda su ventana. Y decide con la fila del usuario **bloqueada**
+(`withLockedUser()`), no con lo que el request leyó al entrar: dos POST simultáneos
+veían los dos el código sin gastar. Los de recuperación, igual.
 
 **Códigos de recuperación**: ocho, de 10 caracteres hexa (40 bits), guardados con
 SHA-256 y **no** con bcrypt. No son contraseñas elegidas por una persona: no hay
@@ -3757,14 +3802,27 @@ sesión moría y a los 15 minutos el usuario quedaba afuera (medido en Mozzo: 40
 en el refresh propio después del cambio). Ahora conserva también el refresh
 ligado (`refresh_token_id:`); las demás sesiones y las lápidas se van.
 
+La regla está en `TokenIssuer::revokeOtherTokens($user, $actor)`: cierra las sesiones de `$user` menos la que usa
+`$actor` en el pedido. La usa también el Service que genera `mk:make:auth-user`: ponerle una clave nueva a un usuario
+con `PUT/PATCH /{scope}s/{id}` cierra todas sus sesiones, o las otras si es la propia. Una clave `null`, vacía o de
+puros espacios no la cambia. ⚠️ Un Service generado antes no lo tiene: copiá esas líneas de `beforeUpdate()` y
+`afterUpdate()` del stub, y el `use Mk\Director\Auth\Services\TokenIssuer;`. Esta puerta cierra siempre: no mira
+`mk_director.auth.password_change.revoke_other_sessions`, que es de `password/change` y del código.
+
 #### 3.23.5 El login cuesta lo mismo exista o no el correo
 
 `login()` cortaba con `! $user || … || ! Hash::check(…)`: un correo inexistente
 no pagaba el bcrypt y el reloj decía qué correos tienen cuenta. Ahora el
 `Hash::check()` corre siempre; sin usuario (o sin clave, como una cuenta creada
 por login social) compara contra un hash descartable hecho con el driver y el
-costo configurados (`dummyPasswordHash()`, uno por proceso y driver). El primer
-login sin usuario de cada proceso paga además el `make`.
+costo configurados (`dummyPasswordHash()`).
+
+Ese hash se **arma**, no se calcula: el encabezado de la config (`$2y$<rounds>$`, o
+`$argon2id$v=19$m=…,t=…,p=…$`) más bytes al azar, porque un `check` cuesta lo que
+dice el encabezado. Antes salía de un `Hash::make()` guardado en un `static`, y
+PHP vacía los `static` al terminar cada request: cada correo inexistente pagaba
+`make` + `check`, el doble que una clave mala (medido: 458 ms contra 251). Un
+driver propio, que no sea `bcrypt`, `argon` ni `argon2id`, sigue usando `make`.
 
 #### 3.23.6 «Equipo público»: el servidor corta a los 15 minutos sin uso
 
@@ -3902,6 +3960,22 @@ Tanto para **Next.js** como para **React Native**, el consumo de listas es estan
 ### 4.1 Paginación
 Controlada por `page` y `per_page` (o `cursor` en modo Cursor Pagination).
 
+**Por cursor** (`'features' => ['pagination_type' => 'cursor']`): la respuesta trae `per_page`, `next_cursor` y
+`prev_cursor`, sin total; `next_cursor` va tal cual en `?cursor=`.
+
+- `afterList()` recibe en `$total` la cantidad de filas de la página: un cursor no cuenta nada. Los cursores salen de
+  las filas como se leyeron, así que el hook puede cambiar las filas, o sacarles el campo ordenado, sin mover la lista.
+- Las filas sin valor en el campo ordenado salen igual, donde las pone la base: después de todo valor en PostgreSQL,
+  antes en MySQL, MariaDB y SQLite (al revés con `desc`).
+- Un cursor vale para el `sort` con el que se hizo: al cambiar el orden se vuelve a pedir la primera página.
+- Un orden propio por otra cosa que los campos que ordenan (4.4: una expresión, un alias, la columna de un join) lo
+  resuelve el `cursorPaginate()` de Laravel, que sí pierde las filas sin valor.
+- 🔴 El cursor se lee: es base64, y lleva el valor del campo ordenado. `?sort=` no toma un campo oculto, pero sí lo
+  entregan dos cosas que hace el módulo: un orden propio por ese campo (en `beforeSearch()`), y taparlo recién en
+  `afterList()` o en el Resource. Un valor que el cliente no puede ver va en `$hidden`.
+- Con un accessor o un cast propio sobre el campo ordenado, el cursor lleva lo que muestra el modelo. Si eso no ordena
+  como la columna, la lista pierde o repite filas: no lo ofrezcas como orden en un listado por cursor.
+
 ### 4.2 Filtrado Dinámico
 Usa el parámetro `filter[columna][operador]=valor`.
 - **Filtro exacto**: `/api/surveys?filter[status]=A`
@@ -3993,9 +4067,13 @@ Realiza una búsqueda tipo "LIKE" en todos los campos definidos en la configurac
 - Ejemplo: `/api/surveys?q=encuesta`
 
 ### 4.4 Ordenamiento (`sort`)
-- **Ascendente**: `?sort=title`
+- **Ascendente**: `?sort=title&dir=asc` (sin `dir`, el orden es descendente)
 - **Descendente**: `?sort=-title`
-- **Múltiple**: `?sort=-created_at,title`
+- **Múltiple**: `?sort=-created_at,title&dir=asc`
+
+Ordenan los campos de `$fillable`, la clave, `created_at` y `updated_at`. Un campo oculto (`$hidden`, o fuera de
+`$visible`) o `hashed` no ordena: se ignora, como uno que no existe. Su valor saldría en el cursor, y el orden solo ya dice
+qué fila lo tiene mayor.
 
 ---
 

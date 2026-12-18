@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Mk\Director\Tests\Unit\Console;
 
+use Mk\Director\Console\Commands\MakeAuthUserCommand;
 use Mk\Director\Tests\MkLaravelTestCase;
 
 /**
@@ -87,5 +88,37 @@ test('generateManagedResource registra managed.php en el ServiceProvider', funct
     $src = managedByCmdSource();
 
     expect($src)->toContain('protected function extendServiceProviderWithManagedRoutes(');
-    expect($src)->toContain("Http/Routes/managed.php");
+    expect($src)->toContain('Http/Routes/managed.php');
+});
+
+// ── The manager's RoleController learns the managed scope ───────────────────
+
+test('withManagedRoleGuard agrega el scope a `$roleGuards` del manager, una sola vez', function () {
+    $source = str_replace('{{moduleNameLower}}', 'admin', managedByStub('role-controller.stub'));
+
+    $once = MakeAuthUserCommand::withManagedRoleGuard($source, 'member');
+
+    expect($once)->toContain("protected array \$roleGuards = ['admin', 'member'];");
+    expect(MakeAuthUserCommand::withManagedRoleGuard($once, 'member'))->toBe($once);
+    expect(MakeAuthUserCommand::withManagedRoleGuard($once, 'courier'))
+        ->toContain("protected array \$roleGuards = ['admin', 'member', 'courier'];");
+});
+
+test('withManagedRoleGuard deja PHP válido con la lista reformateada: coma final, varias líneas, comillas dobles o vacía', function (string $declared, string $expected) {
+    $patched = MakeAuthUserCommand::withManagedRoleGuard("<?php\nclass RoleController {\n    protected array \$roleGuards = {$declared};\n}\n", 'courier');
+
+    expect($patched)->toContain("protected array \$roleGuards = {$expected};");
+})->with([
+    'coma final' => ["['admin', ]", "['admin', 'courier']"],
+    'varias líneas' => ["[\n        'admin',\n        'member',\n    ]", "['admin', 'member', 'courier']"],
+    'comillas dobles, ya presente' => ['["admin", "courier"]', '["admin", "courier"]'],
+    'vacía' => ['[]', "['courier']"],
+]);
+
+test('withManagedRoleGuard devuelve null si el controller no tiene `$roleGuards` (generado antes)', function () {
+    expect(MakeAuthUserCommand::withManagedRoleGuard("<?php\nclass RoleController {}\n", 'member'))->toBeNull();
+});
+
+test('generateManagedResource le suma el scope al RoleController del manager', function () {
+    expect(managedByCmdSource())->toContain('$this->extendManagerRoleGuards($basePath, $managedBy, $scopeLower);');
 });

@@ -5,8 +5,18 @@ declare(strict_types=1);
 namespace Mk\Director\Plugins;
 
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
+use Illuminate\Http\Resources\Json\JsonResource;
+use Illuminate\Http\Resources\Json\ResourceCollection;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Pagination\AbstractCursorPaginator;
+use Illuminate\Pagination\AbstractPaginator;
+use Illuminate\Support\Arr;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
 use Mk\Director\Contracts\MkPluginInterface;
 use Mk\Director\Managers\PluginManager;
 use Mk\Director\Storage\MkStorage;
@@ -100,6 +110,8 @@ class FileStoragePlugin implements MkPluginInterface
         $disk = $config['disk'] ?? app(MkStorage::class)->diskName('public');
         $path = $config['path'] ?? 'uploads/files';
 
+        // Every field is checked before any file is stored: a refused second file
+        // must not leave the first one orphaned, nor its old path queued for deletion.
         foreach ($fields as $requestField => $columnName) {
             // BC: array plano ['photo'] se auto-normaliza a ['photo' => 'photo']
             // (identity map). PHP foreach sobre array plano da keys integer
@@ -109,11 +121,45 @@ class FileStoragePlugin implements MkPluginInterface
                 $requestField = $columnName;
             }
 
-            if ($request->hasFile($requestField)) {
-                $file = $request->file($requestField);
+            // Not `hasFile()`: it answers false for a file PHP refused (over
+            // `upload_max_filesize`, cut half way), whose path is empty, and that
+            // empty path ended up written over the stored one.
+            $file = $request->file($requestField);
 
+            $this->assertUploaded($file, $requestField);
+
+            // In a bulk store the request has the file under its item (`0[photo]`),
+            // and what reaches this hook is the item. The first one with a file checks
+            // the whole batch: the error names its item (`1.photo`) and no file of the
+            // items before it was stored.
+            if (! $file && $this->carriesFile($data[$requestField] ?? null)) {
+                foreach ($request->allFiles() as $index => $item) {
+                    if (is_int($index) && is_array($item)) {
+                        $this->assertUploaded($item[$requestField] ?? null, "{$index}.{$requestField}");
+                    }
+                }
+
+                // The file may not be one of those: a controller can reshape the payload.
+                $this->assertUploaded($data[$requestField], $requestField);
+            }
+        }
+
+        foreach ($fields as $requestField => $columnName) {
+            $requestField = is_int($requestField) ? $columnName : $requestField;
+            $file = $request->file($requestField);
+
+            $fromBatch = ! $file && $this->carriesFile($data[$requestField] ?? null);
+            $file = $fromBatch ? $data[$requestField] : $file;
+
+            if ($file) {
                 // Store file
                 $storedPath = $file->store($path, $disk);
+
+                // A batch is all or nothing: if a later item fails, the rows are
+                // rolled back and their files go with them.
+                if ($fromBatch) {
+                    DB::afterRollBack(fn () => Storage::disk($disk)->delete($storedPath));
+                }
 
                 // D1: escribir al column name (post-rename), no al request field name.
                 $data[$columnName] = $storedPath;
@@ -131,8 +177,37 @@ class FileStoragePlugin implements MkPluginInterface
                         $this->pendingDeletions[] = [$disk, $previousPath];
                     }
                 }
+            } elseif ($mode === 'update' && ($config['auto_url'] ?? true) && $this->isAutoUrlEcho($data[$columnName] ?? null, $columnName, $disk)) {
+                // `auto_url` responde la URL en esta misma columna. Un front
+                // que reenvía el registro entero la devuelve como texto, y
+                // guardarla pisaría la ruta (en un disk privado, con una URL
+                // firmada que vence). Sin la key, el update deja la columna
+                // como está.
+                unset($data[$columnName]);
             }
         }
+    }
+
+    /**
+     * Refuses anything that is not one file uploaded by PHP.
+     *
+     * A crafted request can make a file point at any file of the server
+     * (CVE-2026-149603), and the request may lack the `file` rule that would have
+     * stopped it: never store it unchecked.
+     */
+    protected function assertUploaded(mixed $file, string $errorKey): void
+    {
+        if ($file && (! $file instanceof UploadedFile || ! $file->isValid())) {
+            throw ValidationException::withMessages([
+                $errorKey => 'El archivo no se subió correctamente.',
+            ]);
+        }
+    }
+
+    /** Whether a value of the payload is a file, or a list with one inside. */
+    protected function carriesFile(mixed $value): bool
+    {
+        return Arr::first(Arr::flatten([$value]), fn ($leaf) => $leaf instanceof UploadedFile) !== null;
     }
 
     /**
@@ -153,6 +228,28 @@ class FileStoragePlugin implements MkPluginInterface
         $previous = data_get($model, $columnName);
 
         return is_string($previous) && $previous !== '' ? $previous : null;
+    }
+
+    /**
+     * ¿`$value` es la URL que `auto_url` respondió para lo guardado, devuelta
+     * como texto?
+     *
+     * Se compara contra la URL que el plugin arma hoy para la ruta guardada,
+     * sin la query: en un disk privado la firma cambia en cada respuesta. Así
+     * sólo se frena el eco. Cualquier otro texto (otra URL, una ruta) es lo que
+     * el cliente quiso escribir y se respeta.
+     */
+    protected function isAutoUrlEcho(mixed $value, string $columnName, string $disk): bool
+    {
+        $stored = $this->resolvePreviousPath($columnName);
+
+        if (! is_string($value) || $value === '' || $stored === null || $value === $stored) {
+            return false;
+        }
+
+        $sinQuery = fn (?string $url): string => explode('?', (string) $url, 2)[0];
+
+        return $sinQuery($value) === $sinQuery(app(MkStorage::class)->url($disk, $stored));
     }
 
     /**
@@ -203,10 +300,78 @@ class FileStoragePlugin implements MkPluginInterface
     }
 
     /**
-     * Helper to recursively look for fields and convert paths to URLs.
+     * Convierte a URL las columnas de archivo de `$data`, sea cual sea su forma.
+     *
+     * `CRUDSmart` no entrega un array: entrega el paginador crudo (index), un
+     * Resource (show, store, update), una colección de Resources (alta masiva)
+     * o el modelo pelado cuando el módulo no tiene Resource. `foreach` sobre un
+     * modelo Eloquent no llega a sus atributos, así que con sólo el recorrido
+     * de arrays la conversión no hacía nada y la respuesta salía con la ruta
+     * cruda, sin error.
+     *
+     * 🔴 Nunca se escribe sobre el modelo original: se responde con una COPIA.
+     * El controller lo sigue usando después del hook (header de versión) y el
+     * listado puede venir del cache; un modelo con la URL en la columna es un
+     * `save()` de distancia de persistirla. Los accessors del proyecto que
+     * arman su `*_url` desde la columna siguen andando porque
+     * `MkStorage::url()` devuelve tal cual lo que ya es una URL.
      */
     protected function convertPathsToUrls(&$data, array $fields, string $disk): void
     {
+        if ($data instanceof Model) {
+            $urls = [];
+
+            foreach ($fields as $column) {
+                $path = $data->getAttributes()[$column] ?? null;
+
+                if (is_string($path) && $path !== '') {
+                    $urls[$column] = app(MkStorage::class)->url($disk, $path);
+                }
+            }
+
+            if ($urls !== []) {
+                $copy = clone $data;
+                // `array_replace` y no `+`: la columna queda en su lugar del JSON.
+                $copy->setRawAttributes(array_replace($data->getAttributes(), $urls));
+                $data = $copy;
+            }
+
+            return;
+        }
+
+        // Antes que `JsonResource`: una colección de Resources también lo es.
+        if ($data instanceof ResourceCollection) {
+            foreach ($data->collection as $resource) {
+                $this->convertPathsToUrls($resource, $fields, $disk);
+            }
+
+            return;
+        }
+
+        if ($data instanceof JsonResource) {
+            $this->convertPathsToUrls($data->resource, $fields, $disk);
+
+            return;
+        }
+
+        if ($data instanceof AbstractPaginator || $data instanceof AbstractCursorPaginator) {
+            $rows = $data->getCollection();
+            $this->convertPathsToUrls($rows, $fields, $disk);
+            $data = (clone $data)->setCollection($rows);
+
+            return;
+        }
+
+        if ($data instanceof Collection) {
+            $data = $data->map(function ($row) use ($fields, $disk) {
+                $this->convertPathsToUrls($row, $fields, $disk);
+
+                return $row;
+            });
+
+            return;
+        }
+
         if (is_array($data) || is_object($data)) {
             foreach ($data as $key => &$value) {
                 if (in_array($key, $fields) && is_string($value) && ! empty($value)) {

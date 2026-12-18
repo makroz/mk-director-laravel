@@ -488,6 +488,27 @@ test('un desafío inventado, de otro usuario o mal armado no dice nada distinto'
     }
 });
 
+test('🔴 dos requests que leyeron la cuenta a la vez no gastan dos veces la misma prueba', function () {
+    $recovery = tfEnroll();
+    $controller = new TwoFactorAuthController;
+    $accept = fn (string $method, TwoFactorAdmin $user, string $proof): bool => (fn () => $this->{$method}($user, $proof))->call($controller);
+
+    // Las dos leyeron al usuario ANTES de que la otra guardara: es lo que pasa
+    // con dos POST simultáneos, sin depender de que el reloj los junte.
+    [$first, $second] = [tfUser(), tfUser()];
+    $code = tfCode();
+    expect($accept('acceptTwoFactorCode', $first, $code))->toBeTrue();
+    expect($accept('acceptTwoFactorCode', $second, $code))->toBeFalse();
+
+    [$first, $second] = [tfUser(), tfUser()];
+    expect($accept('consumeTwoFactorRecoveryCode', $first, $recovery))->toBeTrue();
+    expect($accept('consumeTwoFactorRecoveryCode', $second, $recovery))->toBeFalse();
+    expect(tfUser()->two_factor_recovery_codes)->toHaveCount(7);
+
+    // Y la copia que aceptó queda al día: de ahí sale cuántos códigos quedan.
+    expect($first->two_factor_recovery_codes)->toHaveCount(7);
+});
+
 // ─── 3. Códigos de recuperación ─────────────────────────────────────────────
 
 test('un código de recuperación entra UNA vez y deja la cuenta con uno menos', function () {

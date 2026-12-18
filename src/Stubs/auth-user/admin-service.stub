@@ -11,6 +11,7 @@ use Illuminate\Http\Request;
 use Mk\Director\Auth\Access\AccessGrantGuard;
 use Mk\Director\Auth\Models\Ability;
 use Mk\Director\Auth\Models\Role;
+use Mk\Director\Auth\Services\TokenIssuer;
 use Mk\Director\Contracts\MkModuleServiceInterface;
 
 /**
@@ -92,6 +93,13 @@ class {{ModuleName}}Service implements MkModuleServiceInterface
             app(AccessGrantGuard::class)->assertCanUpdate($request->user(), $target, $input);
         }
 
+        // Una clave vacía es «no la cambie»: la columna es NOT NULL y escribir null
+        // era un 500. Una de puros espacios pasa la validación (Laravel saltea
+        // `min` si el valor en blanco no es requerido) y después el login la rechaza.
+        if (trim((string) ($input['password'] ?? '')) === '') {
+            unset($input['password']);
+        }
+
         return $input;
     }
 
@@ -103,7 +111,13 @@ class {{ModuleName}}Service implements MkModuleServiceInterface
      */
     public function afterUpdate(Request $request, Model $model, array $input, string|int $id): mixed
     {
-        // passthrough — override con lógica específica del módulo.
+        // Clave nueva: quien estaba adentro con la anterior sale. Si uno se cambia
+        // la propia, queda sólo la sesión que hizo el cambio. Si sobreescribís este
+        // hook, conservá estas líneas.
+        if ($model instanceof {{ModuleName}} && isset($input['password'])) {
+            TokenIssuer::revokeOtherTokens($model, $request->user());
+        }
+
         // Ver `afterCreate()`: el `return` es obligatorio.
         return null;
     }
