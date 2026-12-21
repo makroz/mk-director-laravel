@@ -1139,7 +1139,12 @@ estado de la cuenta. Medido en el piloto NetPizza, con la cadena HTTP real:
 - `mk.auth` rechaza un token con la ability `refresh` **o** el nombre `refresh` → `401 ERR_UNAUTHENTICATED`. El chequeo vive en `AuthScopeResolver`, así que aplica a todos los scopes.
 - `TokenIssuer::rotateRefreshToken()` exige la ability `refresh` → un access token da `401 ERR_UNAUTHENTICATED` y no emite nada.
 - `buildAccessAbilities()` descarta la ability `refresh` aunque el caller la pida: un access token nunca pasa por refresh.
-- Login emite la sesión con `TokenIssuer::issueTokenPair()`: el access lleva `refresh_token_id:{id}` apuntando a su refresh. `AuthUser::safeLogoutCurrentToken()` (el que usa `logout`) revoca los dos; las otras sesiones del usuario siguen vivas. Un access token emitido **antes** de esta versión no trae el vínculo: su logout revoca sólo el access, como antes.
+- Login emite la sesión con `TokenIssuer::issueTokenPair()`: el access lleva `refresh_token_id:{id}` apuntando a su refresh. `AuthUser::safeLogoutCurrentToken()` (el que usa `logout`) revoca los dos y todo lo que salió de la misma sesión (`refresh_family:{f}`); las otras sesiones del usuario siguen vivas. Un access token emitido **antes** de esta versión no trae el vínculo: su logout revoca sólo el access, como antes.
+
+**Ninguna sesión sobrevive a un reset de contraseña**, tampoco la que se estaba abriendo en ese momento. Todo lo que abre o cierra sesiones (login, segundo factor, login social, refresh, `logout`, `logout-all`, reset y cambio de clave) toma primero la fila del usuario con `TokenIssuer::withUserLocked($user, $paso)` y después toca los tokens. Dos reglas para el código propio:
+
+- `issueTokenPair($user)` compara la contraseña cargada en `$user` con la de la base y tira `StaleCredentialsException` (`401` si nadie la captura) cuando cambió o la cuenta se borró. Pasale el modelo que acabás de guardar, no una copia leída antes del cambio. Un `$user` leído sin la columna de la contraseña no se compara.
+- Para cerrar sesiones usá `TokenIssuer::revokeAllTokens($user)` o `revokeOtherTokens($user, $actor)`, no `$user->tokens()->delete()`: sin la fila tomada, el borrado no ve los tokens que otro pedido todavía no confirmó. Un reset propio que guarda la clave y después borra los tokens **en la misma transacción** ya la tiene tomada.
 
 **Estado de la cuenta — una sola regla, tres puertas.** `Mk\Director\Auth\Services\AccountStatus::allowsAuthentication()` la aplican login (y forgot/reset), el refresh y `mk.auth` **en cada request**:
 
@@ -3116,6 +3121,11 @@ Si se consumiera en el primer error, un dígito mal tipeado mandaría a loguears
 de nuevo — y el tope de intentos no limitaría nada, porque cada intento
 arrancaría con un desafío nuevo. Al llegar al tope (`max_attempts`, 5) el desafío
 queda bloqueado con `423` y hay que volver a empezar.
+
+🔴 **Y deja de valer si la contraseña cambia.** Lo que se guarda no es el secreto
+sino su HMAC con el hash de la contraseña vigente: un desafío o un enrolamiento
+ganado con la clave vieja no se completa después de un reset (`422`, el mismo
+mensaje que uno inventado).
 
 #### 3.20.3 Los seis endpoints
 

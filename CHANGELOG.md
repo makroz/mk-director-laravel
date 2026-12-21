@@ -12,6 +12,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > `canMk()`**, y no avisa. El cableado correcto (`path repository` con symlink)
 > está en `docs/guides/ARRANQUE.md` del monorepo.
 
+## [UNRELEASED] — Ninguna sesión sobrevive a un reset de contraseña
+
+### Security
+
+- **Un login o un refresh que se cruzaba con un reset dejaba una sesión abierta**: leía al usuario justo antes del reset e
+  insertaba sus tokens después de que el reset borrara los demás. Quien tenía la clave vieja seguía adentro. Ahora todo lo que
+  abre o cierra sesiones toma primero la fila del usuario (`TokenIssuer::withUserLocked()`), y la sesión se abre sólo si la
+  contraseña sigue siendo la que se probó. Un login así contesta lo mismo que una clave equivocada; un refresh, `401`.
+- **Un cambio de contraseña que se cruzaba con un reset pisaba la clave del reset.** Ahora es `422 Contraseña actual incorrecta.`
+- **Un desafío de segundo factor o un enrolamiento pedido con la clave vieja se podía completar después del reset**, sin
+  ninguna carrera. Ahora quedan atados a la contraseña con la que se ganaron: si cambió, `422 Desafío inválido o expirado.`
+- **`logout` cierra toda la familia de la sesión**, también lo que haya emitido un refresh con rotación que se cruzó.
+
+### Changed
+
+- `TokenIssuer::issueTokenPair()` puede tirar `StaleCredentialsException` (extiende `AuthenticationException`: `401` si nadie la
+  captura) cuando la contraseña de la base ya no es la del `$user` recibido, o la cuenta se borró. Un código propio que cambia
+  la contraseña y después abre la sesión tiene que pasar el modelo ya guardado, no una copia leída antes.
+- Los desafíos y enrolamientos en curso al desplegar esta versión dejan de valer (viven 5 y 15 minutos): hay que volver a entrar.
+
 ## [UNRELEASED] — Un header de tenant que la clave numérica no admite es 403
 
 ### Fixed

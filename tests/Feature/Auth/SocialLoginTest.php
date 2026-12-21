@@ -391,6 +391,25 @@ test('Google: una identidad YA vinculada entra con la misma sesión que el login
     expect($me->getStatusCode())->toBe(200);
 });
 
+test('🔴 un login social que se cruza con un reset se rechaza y no abre ninguna sesión', function () {
+    fakeJwks();
+    linkDiner($this->diner, 'google', 'google-sub-1');
+    $crossed = false;
+    DB::connection()->beforeStartingTransaction(function () use (&$crossed): void {
+        if (! $crossed) {
+            $crossed = true;
+            SocialDiner::query()->firstOrFail()->setAuthPassword('new-secret');
+        }
+    });
+
+    [$status, $body] = socialPost($this, 'google', ['id_token' => googleToken()]);
+
+    expect($crossed)->toBeTrue();
+    expect($status)->toBe(404, json_encode($body));
+    expect(socialErr($body))->toBe('ERR_SOCIAL_ACCOUNT_NOT_FOUND');
+    expectNoSession();
+});
+
 test('Apple con nonce: entra si el claim es el SHA-256 del nonce crudo, y no si no lo es', function () {
     fakeJwks();
     linkDiner($this->diner, 'apple', '001234.apple-sub.0001');

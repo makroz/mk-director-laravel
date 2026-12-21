@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace Mk\Director\Auth\Services;
 
+use Closure;
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Str;
@@ -13,6 +16,7 @@ use Laravel\Sanctum\PersonalAccessToken;
 use Laravel\Sanctum\Sanctum;
 use Mk\Director\Auth\Enums\DpopFailure;
 use Mk\Director\Auth\Exceptions\DpopProofException;
+use Mk\Director\Auth\Exceptions\StaleCredentialsException;
 
 /**
  * TokenIssuer — emite access + refresh tokens Sanctum.
@@ -181,9 +185,16 @@ class TokenIssuer
      * `DpopProofException` (`ERR_DPOP_REQUIRED`), porque un par suelto en ese
      * scope no lo acepta ni `mk.auth` ni el refresh.
      *
+     * 🔴 SE EMITE CON LA FILA DEL USUARIO TOMADA ({@see withUserLocked()}) y sólo
+     * si su contraseña sigue siendo la de `$user`, que es con la que el pedido
+     * probó quién es. Sin eso, un login que leyó al usuario justo antes de un
+     * reset insertaba sus tokens después de que el reset borrara las sesiones, y
+     * quien tenía la clave vieja quedaba adentro.
+     *
      * @return array{access: NewAccessToken, refresh: string}
      *
      * @throws DpopProofException
+     * @throws StaleCredentialsException La contraseña cambió en el medio, o la cuenta se borró.
      */
     public function issueTokenPair(Authenticatable $user, ?Request $request = null): array
     {
@@ -194,18 +205,82 @@ class TokenIssuer
         if ($idle !== null) {
             $idle = min($idle, $this->refreshTtl());
         }
-        $family = Str::random(32);
-        $refresh = $this->issueRefreshToken($user, $family, $jkt, $idle);
 
-        return [
-            'access' => $this->issueAccessToken($user, [
-                self::refreshLinkAbility($refresh),
-                self::FAMILY_PREFIX.$family,
-                ...($jkt !== null ? [self::DPOP_JKT_PREFIX.$jkt] : []),
-                ...($idle !== null ? [self::IDLE_PREFIX.$idle] : []),
-            ]),
-            'refresh' => $refresh,
-        ];
+        return self::withUserLocked($user, function (?Model $row) use ($user, $jkt, $idle): array {
+            if (self::passwordChanged($user, $row)) {
+                throw new StaleCredentialsException;
+            }
+
+            $family = Str::random(32);
+            $refresh = $this->issueRefreshToken($user, $family, $jkt, $idle);
+
+            return [
+                'access' => $this->issueAccessToken($user, [
+                    self::refreshLinkAbility($refresh),
+                    self::FAMILY_PREFIX.$family,
+                    ...($jkt !== null ? [self::DPOP_JKT_PREFIX.$jkt] : []),
+                    ...($idle !== null ? [self::IDLE_PREFIX.$idle] : []),
+                ]),
+                'refresh' => $refresh,
+            ];
+        });
+    }
+
+    /**
+     * Corre `$step` con la fila del usuario tomada (`FOR UPDATE`) en una
+     * transacción, y le pasa esa fila recién leída (null si ya no está).
+     *
+     * 🔴 TODO LO QUE ABRE O CIERRA SESIONES PASA POR ACÁ: primero la fila del
+     * usuario, después los tokens. Un reset de contraseña toma esa misma fila al
+     * guardar la clave: o espera a la sesión que se está abriendo y la borra con
+     * las demás, o va primero, y esa sesión ya no se abre. Un cierre que no la
+     * toma no ve los tokens que otro pedido todavía no confirmó.
+     *
+     * Un usuario que no es un modelo guardado (un doble de test) no tiene fila
+     * que tomar: corre el paso y nada más.
+     *
+     * @template TResult
+     *
+     * @param  Closure(Model|null): TResult  $step
+     * @return TResult
+     */
+    public static function withUserLocked(Authenticatable $user, Closure $step): mixed
+    {
+        if (! $user instanceof Model || ! $user->exists) {
+            return $step(null);
+        }
+
+        return $user->getConnection()->transaction(static fn (): mixed => $step(
+            $user->newQueryWithoutScopes()->lockForUpdate()->find($user->getKey()),
+        ));
+    }
+
+    /**
+     * ¿La contraseña guardada en `$row` ya no es la que tiene cargada `$user`?
+     * También `true` si la cuenta ya no está. Un `$user` leído sin la columna de
+     * la contraseña no tiene con qué comparar: no cambió.
+     */
+    public static function passwordChanged(Authenticatable $user, ?Model $row): bool
+    {
+        if (! $user instanceof Model || ! $user->exists) {
+            return false;
+        }
+
+        if ($row === null) {
+            return true;
+        }
+
+        $column = $user->getAuthPasswordName();
+        $loaded = $user->getRawOriginal();
+
+        if (array_key_exists($column, $loaded)) {
+            return (string) $loaded[$column] !== (string) $row->getRawOriginal($column);
+        }
+
+        // Sin la columna en la tabla, la clave vive en otro lado y el modelo la da
+        // por `getAuthPassword()`. Con ella en la tabla, `$user` se leyó en parte.
+        return ! array_key_exists($column, $row->getRawOriginal())
+            && (string) $user->getAuthPassword() !== (string) $row->getAuthPassword();
     }
 
     /**
@@ -413,7 +488,37 @@ class TokenIssuer
                 : null,
         ], static fn ($id) => $id !== null);
 
-        $user->tokens()->whereNotIn('id', $keep)->delete();
+        self::withUserLocked($user, static fn () => $user->tokens()->whereNotIn('id', $keep)->delete());
+    }
+
+    /**
+     * Cierra TODAS las sesiones de `$user`. Devuelve cuántos tokens borró.
+     */
+    public static function revokeAllTokens(Authenticatable $user): int
+    {
+        if (! method_exists($user, 'tokens')) {
+            return 0;
+        }
+
+        return self::withUserLocked($user, static fn (): int => (int) $user->tokens()->delete());
+    }
+
+    /**
+     * Cierra la sesión de un access token: él, su refresh y todo lo que salió de
+     * la misma sesión, incluido lo que haya emitido un refresh que se cruzó. Un
+     * access anterior a las familias sólo conoce el refresh al que apunta.
+     */
+    public static function revokeSessionOf(Authenticatable $user, PersonalAccessToken $access): void
+    {
+        self::withUserLocked($user, static function () use ($access): void {
+            $abilities = $access->abilities ?? [];
+            $refreshId = self::linkedRefreshTokenId($abilities);
+            if ($refreshId !== null) {
+                self::tokensOfSameOwner($access)->whereKey($refreshId)->delete();
+            }
+            self::revokeFamily($access, self::familyOf($abilities));
+            $access->delete();
+        });
     }
 
     /**
@@ -637,7 +742,9 @@ class TokenIssuer
         // poder distinguirlos, se corta la sesión de los dos. Va antes del
         // vencimiento y del scope: una lápida vencida sigue siendo una copia.
         if (in_array(self::ROTATED_ABILITY, $abilities, true)) {
-            $this->revokeFamily($tokenModel, self::familyOf($abilities));
+            $end = static fn () => self::revokeFamily($tokenModel, self::familyOf($abilities));
+            $owner = $tokenModel->tokenable;
+            $owner instanceof Authenticatable ? self::withUserLocked($owner, $end) : $end();
 
             throw InvalidRefreshTokenException::reused();
         }
@@ -674,6 +781,34 @@ class TokenIssuer
         $family = self::familyOf($abilities) ?? 'token-'.$tokenModel->getKey();
         $idle = self::idleSecondsOf($abilities);
 
+        return self::withUserLocked($user, function () use ($user, $tokenModel, $abilities, $family, $jkt, $idle, $refreshToken): array {
+            // 🔴 Con la fila tomada, se vuelve a mirar que el refresh siga ahí: un
+            // reset que se cruzó ya cerró esta sesión, y lo que se emitiera acá la
+            // dejaría viva.
+            if (! self::tokenModelClass()::query()->whereKey($tokenModel->getKey())->exists()) {
+                throw InvalidRefreshTokenException::notFound();
+            }
+
+            return $this->renewSession($user, $tokenModel, $abilities, $family, $jkt, $idle, $refreshToken);
+        });
+    }
+
+    /**
+     * Lo que emite un refresh ya validado: el access nuevo y, con rotación, el
+     * refresh nuevo. Corre con la fila del usuario tomada.
+     *
+     * @param  array<int,string>  $abilities  las del refresh presentado
+     * @return array{access_token: string, refresh_token: string, user_id: string, expires_in: int}
+     */
+    private function renewSession(
+        Authenticatable $user,
+        PersonalAccessToken $tokenModel,
+        array $abilities,
+        string $family,
+        ?string $jkt,
+        ?int $idle,
+        string $refreshToken,
+    ): array {
         if ($this->rotatesOnRefresh()) {
             // Rotar: el viejo queda como lápida (no se borra, para reconocerlo
             // si vuelve) y se emite uno nuevo de la misma familia.
@@ -717,7 +852,7 @@ class TokenIssuer
      * puede no resolverse (global scopes) y la sesión igual tiene que morir.
      * El LIKE lleva las comillas del JSON para que `f1` no alcance a `f10`.
      */
-    private function revokeFamily(PersonalAccessToken $token, ?string $family): void
+    private static function revokeFamily(PersonalAccessToken $token, ?string $family): void
     {
         if ($family === null) {
             $token->delete();
@@ -725,11 +860,21 @@ class TokenIssuer
             return;
         }
 
-        self::tokenModelClass()::query()
-            ->where('tokenable_type', $token->tokenable_type)
-            ->where('tokenable_id', $token->tokenable_id)
+        self::tokensOfSameOwner($token)
             ->where('abilities', 'like', '%"'.self::FAMILY_PREFIX.$family.'"%')
             ->delete();
+    }
+
+    /**
+     * Los tokens del dueño de `$token`.
+     *
+     * @return Builder<PersonalAccessToken>
+     */
+    private static function tokensOfSameOwner(PersonalAccessToken $token): Builder
+    {
+        return self::tokenModelClass()::query()
+            ->where('tokenable_type', $token->tokenable_type)
+            ->where('tokenable_id', $token->tokenable_id);
     }
 
     /**

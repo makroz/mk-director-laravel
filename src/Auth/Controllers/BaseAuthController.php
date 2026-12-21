@@ -8,6 +8,7 @@ use Closure;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Exceptions\ThrottleRequestsException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -23,6 +24,7 @@ use Mk\Director\Auth\Attributes\Ability;
 use Mk\Director\Auth\Enums\TwoFactorPolicy;
 use Mk\Director\Auth\Events\AuthEvent;
 use Mk\Director\Auth\Exceptions\DpopProofException;
+use Mk\Director\Auth\Exceptions\StaleCredentialsException;
 use Mk\Director\Auth\Models\AuthUser;
 use Mk\Director\Auth\Services\AccountStatus;
 use Mk\Director\Auth\Services\EmailOtpService;
@@ -408,18 +410,7 @@ abstract class BaseAuthController extends BaseController
             || $user->getAuthScope() !== $scope
             || ! $passwordMatches
         ) {
-            $this->dispatchAuthEventSafe('auth.login.failed', [
-                'scope' => $scope,
-                'login_field_value' => $credentials[$loginField] ?? null,
-                'ip' => $request->ip(),
-            ]);
-
-            return $this->sendError(
-                'Credenciales inválidas.',
-                [$loginField => ['Credenciales inválidas.']],
-                422,
-                'ERR_VALIDATION',
-            );
+            return $this->wrongCredentialsResponse($request, $credentials[$loginField] ?? null);
         }
 
         // 🔴 EL ESTADO SE MIRA DESPUÉS DE LA CONTRASEÑA, Y ENTONCES SE DICE.
@@ -452,7 +443,29 @@ abstract class BaseAuthController extends BaseController
             return $gate;
         }
 
-        return $this->issueSessionResponse($request, $user);
+        try {
+            return $this->issueSessionResponse($request, $user);
+        } catch (StaleCredentialsException) {
+            // La clave que se probó dejó de ser la de la cuenta mientras se la
+            // verificaba (un reset que se cruzó).
+            return $this->wrongCredentialsResponse($request, $credentials[$loginField] ?? null);
+        }
+    }
+
+    private function wrongCredentialsResponse(Request $request, mixed $loginFieldValue): JsonResponse
+    {
+        $this->dispatchAuthEventSafe('auth.login.failed', [
+            'scope' => $this->authScope(),
+            'login_field_value' => $loginFieldValue,
+            'ip' => $request->ip(),
+        ]);
+
+        return $this->sendError(
+            'Credenciales inválidas.',
+            [$this->loginField() => ['Credenciales inválidas.']],
+            422,
+            'ERR_VALIDATION',
+        );
     }
 
     /**
@@ -492,6 +505,10 @@ abstract class BaseAuthController extends BaseController
      *
      * @param  array<string, mixed>  $extraPayload  campos extra dentro de `data`
      * @param  array<string, mixed>  $extraData  campos para `__extraData`
+     *
+     * @throws StaleCredentialsException la contraseña cambió después de que el
+     *                                   pedido probó quién es: cada entrada la
+     *                                   traduce a su respuesta.
      */
     protected function issueSessionResponse(
         Request $request,
@@ -720,7 +737,7 @@ abstract class BaseAuthController extends BaseController
      * Auth: `mk.auth:{scope}` (per-route).
      * Ability (catálogo, la ruta no la exige): `{scope}.auth.logout-all`.
      *
-     * Revoca TODOS los tokens del user via `$user->tokens()->delete()`.
+     * Revoca TODOS los tokens del user (`TokenIssuer::revokeAllTokens()`).
      * Defense-in-depth post password reset + uso multi-device.
      */
     #[Ability('{scope}.auth.logout-all', 'Cerrar todas las sesiones del usuario en {scope}')]
@@ -732,10 +749,7 @@ abstract class BaseAuthController extends BaseController
             return $this->sendError('No autenticado.', [], 401, 'ERR_UNAUTHENTICATED');
         }
 
-        // `tokens()` viene del trait HasApiTokens (Sanctum).
-        if (method_exists($user, 'tokens')) {
-            $user->tokens()->delete();
-        }
+        TokenIssuer::revokeAllTokens($user);
 
         $this->dispatchAuthEventSafe('auth.logout_all', [
             'scope' => $this->authScope(),
@@ -899,10 +913,7 @@ abstract class BaseAuthController extends BaseController
             }
 
             $user->setAuthPassword((string) $data['password']);
-
-            if (method_exists($user, 'tokens')) {
-                $user->tokens()->delete();
-            }
+            TokenIssuer::revokeAllTokens($user);
 
             return true;
         });
@@ -951,7 +962,28 @@ abstract class BaseAuthController extends BaseController
             'password' => ['required', 'string', 'min:8', 'max:255', 'confirmed'],
         ]);
 
-        if (! Hash::check($data['current_password'], (string) $user->getAuthPassword())) {
+        $revokeOthers = (bool) config('mk_director.auth.password_change.revoke_other_sessions', true);
+
+        // 🔴 La clave actual se prueba contra lo que el pedido leyó al entrar, y
+        // se guarda la nueva sólo si con la fila tomada sigue siendo esa: si no,
+        // un cambio que se cruza con un reset pisaba la clave del reset, y quien
+        // tenía la vieja se quedaba con la cuenta.
+        $changed = Hash::check($data['current_password'], (string) $user->getAuthPassword())
+            && TokenIssuer::withUserLocked($user, function (?Model $row) use ($user, $data, $revokeOthers): bool {
+                if (TokenIssuer::passwordChanged($user, $row)) {
+                    return false;
+                }
+
+                $user->setAuthPassword((string) $data['password']);
+
+                if ($revokeOthers) {
+                    $this->revokeOtherTokens($user);
+                }
+
+                return true;
+            });
+
+        if (! $changed) {
             return $this->sendError(
                 'Contraseña actual incorrecta.',
                 ['current_password' => ['Contraseña actual incorrecta.']],
@@ -959,16 +991,6 @@ abstract class BaseAuthController extends BaseController
                 'ERR_VALIDATION',
             );
         }
-
-        $revokeOthers = (bool) config('mk_director.auth.password_change.revoke_other_sessions', true);
-
-        DB::transaction(function () use ($user, $data, $revokeOthers) {
-            $user->setAuthPassword((string) $data['password']);
-
-            if ($revokeOthers) {
-                $this->revokeOtherTokens($user);
-            }
-        });
 
         $this->dispatchAuthEventSafe('auth.password_changed', [
             'scope' => $this->authScope(),
@@ -1259,9 +1281,7 @@ abstract class BaseAuthController extends BaseController
 
             // Reset = cerrar sesión en TODOS lados (no hay currentAccessToken
             // en el flujo no-autenticado).
-            if (method_exists($user, 'tokens')) {
-                $user->tokens()->delete();
-            }
+            TokenIssuer::revokeAllTokens($user);
         });
 
         $this->dispatchAuthEventSafe('auth.password_reset.success', [
@@ -1456,7 +1476,16 @@ abstract class BaseAuthController extends BaseController
             return $gate;
         }
 
-        return $this->issueSessionResponse($request, $user);
+        try {
+            return $this->issueSessionResponse($request, $user);
+        } catch (StaleCredentialsException) {
+            return $this->sendError(
+                'No hay una cuenta vinculada a este acceso.',
+                [],
+                404,
+                'ERR_SOCIAL_ACCOUNT_NOT_FOUND',
+            );
+        }
     }
 
     /**
@@ -2295,7 +2324,11 @@ abstract class BaseAuthController extends BaseController
             ]);
         }
 
-        return $this->issueSessionResponse($request, $user);
+        try {
+            return $this->issueSessionResponse($request, $user);
+        } catch (StaleCredentialsException) {
+            return $this->invalidTwoFactorChallenge();
+        }
     }
 
     /**
@@ -2350,21 +2383,25 @@ abstract class BaseAuthController extends BaseController
             return $this->sendError('Código inválido.', ['code' => ['Código inválido.']], 422, 'ERR_VALIDATION');
         }
 
-        $recoveryCodes = $this->completeTwoFactorEnrollment($request, $user);
+        try {
+            $recoveryCodes = $this->completeTwoFactorEnrollment($request, $user);
 
-        $this->emailOtpService()->consume(
-            $this->authScope(),
-            self::TWO_FACTOR_SETUP_PURPOSE,
-            $identifier,
-            $secret,
-        );
+            $this->emailOtpService()->consume(
+                $this->authScope(),
+                self::TWO_FACTOR_SETUP_PURPOSE,
+                $identifier,
+                $secret,
+            );
 
-        return $this->issueSessionResponse(
-            $request,
-            $user,
-            'Verificación en dos pasos activada.',
-            ['recovery_codes' => $recoveryCodes],
-        );
+            return $this->issueSessionResponse(
+                $request,
+                $user,
+                'Verificación en dos pasos activada.',
+                ['recovery_codes' => $recoveryCodes],
+            );
+        } catch (StaleCredentialsException) {
+            return $this->invalidTwoFactorChallenge();
+        }
     }
 
     /**
@@ -2467,7 +2504,12 @@ abstract class BaseAuthController extends BaseController
             return $this->sendError('Código inválido.', ['code' => ['Código inválido.']], 422, 'ERR_VALIDATION');
         }
 
-        $recoveryCodes = $this->completeTwoFactorEnrollment($request, $user);
+        try {
+            $recoveryCodes = $this->completeTwoFactorEnrollment($request, $user);
+        } catch (StaleCredentialsException) {
+            // La contraseña cambió en el medio, y con ella se fue esta sesión.
+            return $this->sendError('No autenticado.', [], 401, 'ERR_UNAUTHENTICATED');
+        }
 
         return $this->sendResponse(
             ['recovery_codes' => $recoveryCodes],
@@ -2637,6 +2679,11 @@ abstract class BaseAuthController extends BaseController
      * él no hay forma de saber de qué fila hablamos. Es el id del usuario, el
      * mismo que el login exitoso devuelve en el sobre — no agrega nada que la
      * respuesta de al lado no diga.
+     *
+     * 🔴 LO QUE SE GUARDA ES EL SECRETO ATADO A LA CONTRASEÑA con la que se ganó
+     * la credencial ({@see boundTwoFactorSecret()}): cuando la cuenta cambia de
+     * clave, los desafíos y enrolamientos en vuelo dejan de ser de nadie, sin que
+     * ningún flujo que toque la clave tenga que acordarse de borrarlos.
      */
     protected function issueTwoFactorCredential(Authenticatable $user, string $purpose, int $ttlSeconds): string
     {
@@ -2647,7 +2694,7 @@ abstract class BaseAuthController extends BaseController
             $this->authScope(),
             $purpose,
             $identifier,
-            plainCode: $secret,
+            plainCode: $this->boundTwoFactorSecret($user, $secret),
             ttlSeconds: $ttlSeconds,
             maxAttempts: $this->twoFactorConfigInt('max_attempts', 5),
         );
@@ -2655,10 +2702,16 @@ abstract class BaseAuthController extends BaseController
         return $identifier.'.'.$secret;
     }
 
+    private function boundTwoFactorSecret(Authenticatable $user, string $secret): string
+    {
+        return hash_hmac('sha256', $secret, (string) $user->getAuthPassword());
+    }
+
     /**
      * Parte la credencial y resuelve al usuario con las MISMAS puertas que el
      * login: scope correcto y cuenta habilitada. Un usuario bloqueado entre el
-     * login y el segundo paso no termina de entrar.
+     * login y el segundo paso no termina de entrar. El secreto sale ya atado a la
+     * contraseña de ahora: así lo compara `EmailOtpService`.
      *
      * @return array{0: Authenticatable|null, 1: string}
      */
@@ -2681,7 +2734,7 @@ abstract class BaseAuthController extends BaseController
             return [null, ''];
         }
 
-        return [$user, $secret];
+        return [$user, $this->boundTwoFactorSecret($user, $secret)];
     }
 
     /**
@@ -2708,16 +2761,27 @@ abstract class BaseAuthController extends BaseController
      * con esta cuenta, prender el segundo factor no puede dejarlo adentro).
      *
      * @return array<int, string> los códigos EN CLARO, que se muestran una vez
+     *
+     * @throws StaleCredentialsException la contraseña cambió en el medio: quien
+     *                                   tenía la vieja no enrola su dispositivo.
      */
     protected function completeTwoFactorEnrollment(Request $request, Authenticatable $user): array
     {
         $plain = $this->totpService()->generateRecoveryCodes();
 
-        $user->setAttribute('two_factor_recovery_codes', $this->totpService()->hashRecoveryCodes($plain));
-        $user->setAttribute('two_factor_confirmed_at', now());
-        $user->save();
+        $enrolled = $this->withLockedUser($user, function () use ($user, $plain): bool {
+            $user->setAttribute('two_factor_recovery_codes', $this->totpService()->hashRecoveryCodes($plain));
+            $user->setAttribute('two_factor_confirmed_at', now());
+            $user->save();
 
-        $this->revokeOtherTokens($user);
+            $this->revokeOtherTokens($user);
+
+            return true;
+        });
+
+        if (! $enrolled) {
+            throw new StaleCredentialsException;
+        }
 
         $this->dispatchAuthEventSafe('auth.two_factor.enabled', [
             'scope' => $this->authScope(),
@@ -2792,13 +2856,16 @@ abstract class BaseAuthController extends BaseController
      * al entrar, dos POST simultáneos ven los dos el código sin gastar y entran
      * los dos: hay que decidir sobre la fila bloqueada, no sobre la copia.
      *
+     * No corre el paso (`false`) si la contraseña ya no es la que `$user` traía:
+     * al releerlo se perdería con cuál entró este pedido, y la sesión se abriría
+     * con una clave que ya no vale.
+     *
      * @param  Closure(): bool  $step
      */
     protected function withLockedUser(Authenticatable $user, Closure $step): bool
     {
-        return $user->getConnection()->transaction(function () use ($user, $step): bool {
-            $row = $user->newQueryWithoutScopes()->lockForUpdate()->find($user->getKey());
-            if ($row === null) {
+        return TokenIssuer::withUserLocked($user, function (?Model $row) use ($user, $step): bool {
+            if ($row === null || TokenIssuer::passwordChanged($user, $row)) {
                 return false;
             }
 
