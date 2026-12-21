@@ -169,3 +169,48 @@ test('allows() is the shared rule: own tenant, membership, exact ability', funct
         ->and($gate->allows(crossTenantUser(null, ['tenancy.any']), 't-b'))->toBeTrue()
         ->and($gate->allows(crossTenantUser(null, ['*']), 't-b'))->toBeFalse();
 });
+
+/*
+ * A tenant model with a number as its key (`increments`): a header that is not
+ * a number names no tenant. Before, the user with the cross-tenant ability went
+ * through with it and PostgreSQL refused the query on the integer column: 500.
+ * It is 403 ERR_TENANT_MISMATCH now, as in the Go and Rust runtimes.
+ */
+class NumberedGateTenant extends \Illuminate\Database\Eloquent\Model {}
+
+class UuidGateTenant extends \Illuminate\Database\Eloquent\Model
+{
+    protected $keyType = 'string';
+
+    public $incrementing = false;
+}
+
+test('🔴 with a numbered tenant model, a header that is not a number is 403 also with the cross-tenant ability', function () {
+    config(['mk_director.tenant.model' => NumberedGateTenant::class]);
+
+    expect(crossTenantCheck(crossTenantUser(null, ['tenancy.any']), 'abc'))->toBe([403, 'ERR_TENANT_MISMATCH'])
+        ->and(crossTenantCheck(crossTenantUser(7, ['tenancy.any']), '7x'))->toBe([403, 'ERR_TENANT_MISMATCH']);
+});
+
+test('with a numbered tenant model, belongsToTenant() is not asked about a header that is not a number', function () {
+    config(['mk_director.tenant.model' => NumberedGateTenant::class]);
+
+    // A project's override reads its membership table: the database would refuse the text.
+    expect(crossTenantCheck(crossTenantMember(7, ['abc']), 'abc'))->toBe([403, 'ERR_TENANT_MISMATCH']);
+});
+
+test('with a numbered tenant model, a number still crosses with the ability, as an int or a string', function () {
+    config(['mk_director.tenant.model' => NumberedGateTenant::class]);
+
+    expect(crossTenantCheck(crossTenantUser(null, ['tenancy.any']), 8))->toBeNull()
+        ->and(crossTenantCheck(crossTenantUser(null, ['tenancy.any']), '8'))->toBeNull()
+        ->and(crossTenantCheck(crossTenantUser(7), 7))->toBeNull();
+});
+
+test('a text header still crosses with a string-keyed tenant model or none configured', function () {
+    config(['mk_director.tenant.model' => UuidGateTenant::class]);
+    expect(crossTenantCheck(crossTenantUser(null, ['tenancy.any']), 't-b'))->toBeNull();
+
+    config(['mk_director.tenant.model' => null]);
+    expect(crossTenantCheck(crossTenantUser(null, ['tenancy.any']), 't-b'))->toBeNull();
+});

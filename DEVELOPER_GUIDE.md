@@ -2915,7 +2915,10 @@ actuar en el tenant T del request sólo si:
    por rol o grant directo.
 
 Si no, 403 `ERR_TENANT_MISMATCH`, también para un usuario **sin** tenant (antes
-pasaba con cualquier header). `*` y `tenancy.*` **no** cuentan: con roles por
+pasaba con cualquier header). Con un `mk_director.tenant.model` de clave numérica
+(`$keyType` `int`, el default de Eloquent), un header que no son dígitos no es
+tenant de nadie: 403 antes de preguntar a `belongsToTenant()` o a la ability
+(antes, quien tenía `tenancy.any` pasaba y PostgreSQL rechazaba la consulta: 500). `*` y `tenancy.*` **no** cuentan: con roles por
 tenant, el dueño de un tenant tiene `super-admin` con `*` dentro de SU tenant, y
 con `canMk()` cada dueño navegaría todos. Tampoco cuentan las abilities del token.
 Así que un super-admin de la plataforma cruza tenants sólo si se le da:
