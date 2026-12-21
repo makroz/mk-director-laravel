@@ -2704,7 +2704,7 @@ abstract class BaseAuthController extends BaseController
 
     private function boundTwoFactorSecret(Authenticatable $user, string $secret): string
     {
-        return hash_hmac('sha256', $secret, (string) $user->getAuthPassword());
+        return hash_hmac('sha256', $secret, TokenIssuer::passwordHashOf($user));
     }
 
     /**

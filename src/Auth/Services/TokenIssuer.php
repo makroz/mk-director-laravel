@@ -7,6 +7,7 @@ namespace Mk\Director\Auth\Services;
 use Closure;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\MissingAttributeException;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Config;
@@ -282,7 +283,21 @@ class TokenIssuer
         // La columna, y lo que el modelo da por `getAuthPassword()`: la clave puede
         // vivir en otra tabla, también si ésta conserva una columna que nadie usa.
         return (string) ($loaded[$column] ?? '') !== (string) ($stored[$column] ?? '')
-            || (string) $user->getAuthPassword() !== (string) $row->getAuthPassword();
+            || self::passwordHashOf($user) !== self::passwordHashOf($row);
+    }
+
+    /**
+     * El hash que el modelo da por `getAuthPassword()`, o vacío si no tiene. Una
+     * tabla sin contraseña no da error con el modo estricto de Eloquent, que
+     * tira `MissingAttributeException` al leer una columna que no está.
+     */
+    public static function passwordHashOf(Authenticatable $user): string
+    {
+        try {
+            return (string) $user->getAuthPassword();
+        } catch (MissingAttributeException) {
+            return '';
+        }
     }
 
     /**

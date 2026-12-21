@@ -101,6 +101,20 @@ final class CrossedPerson extends Model
     public $timestamps = false;
 }
 
+/** Un usuario que entra sin contraseña: su tabla no tiene la columna. */
+final class CrossedGuest extends AuthUser
+{
+    protected $table = 'crossed_guests';
+
+    protected $fillable = ['auth_scope'];
+
+    protected $guarded = [];
+
+    protected $casts = [];
+
+    public $timestamps = false;
+}
+
 /** Un usuario cuya clave vive en otra tabla: la lee y la escribe por los dos métodos del paquete. */
 final class CrossedCustomer extends AuthUser
 {
@@ -557,4 +571,22 @@ test('🔴 tampoco se salva si la tabla conserva una columna de contraseña que 
 
     expect(fn () => app(TokenIssuer::class)->issueTokenPair($user))->toThrow(StaleCredentialsException::class)
         ->and(PersonalAccessToken::query()->count())->toBe(0);
+});
+
+test('una cuenta sin contraseña en ninguna tabla abre sesión también con el modo estricto de Eloquent', function () {
+    Schema::create('crossed_guests', function ($t) {
+        $t->uuid('id')->primary();
+        $t->string('auth_scope')->default('guest');
+    });
+    CrossedGuest::create(['auth_scope' => 'guest']);
+    Model::preventAccessingMissingAttributes();
+
+    try {
+        $user = CrossedGuest::query()->firstOrFail();
+
+        expect(app(TokenIssuer::class)->issueTokenPair($user))->toHaveKeys(['access', 'refresh'])
+            ->and(TokenIssuer::passwordHashOf($user))->toBe('');
+    } finally {
+        Model::preventAccessingMissingAttributes(false);
+    }
 });
