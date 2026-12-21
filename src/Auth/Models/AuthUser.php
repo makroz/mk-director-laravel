@@ -474,18 +474,14 @@ abstract class AuthUser extends Authenticatable implements AuthenticatableContra
             return false;
         }
 
-        // Logout cierra la SESIÓN: también el refresh token al que apunta este
-        // access (`TokenIssuer::issueTokenPair()`). Si no, el refresh seguía
-        // vivo 7 días después del logout. Access tokens emitidos sin sesión
-        // (anteriores a este cambio) no traen el vínculo: sólo se revoca el access.
-        $refreshId = $token instanceof PersonalAccessToken
-            ? TokenIssuer::linkedRefreshTokenId($token->abilities ?? [])
-            : null;
-        if ($refreshId !== null) {
-            $this->tokens()->whereKey($refreshId)->delete();
+        // Logout cierra la SESIÓN: también el refresh token (si no, seguía vivo
+        // 7 días después del logout) y lo que haya emitido un refresh que se
+        // cruzó con este pedido.
+        if ($token instanceof PersonalAccessToken) {
+            TokenIssuer::revokeSessionOf($this, $token);
+        } else {
+            $token->delete();
         }
-
-        $token->delete();
 
         // HALLAZGO-NEW-FASE14-03: invalidate cached auth state so subsequent
         // requests in the same process don't see the now-revoked token via

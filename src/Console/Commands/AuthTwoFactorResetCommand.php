@@ -8,6 +8,7 @@ use Illuminate\Console\Command;
 use Illuminate\Support\Str;
 use Mk\Director\Auth\Events\AuthEvent;
 use Mk\Director\Auth\Models\AuthUser;
+use Mk\Director\Auth\Services\TokenIssuer;
 use Mk\Director\Console\Concerns\ResolvesScopeModel;
 
 /**
@@ -105,12 +106,11 @@ class AuthTwoFactorResetCommand extends Command
             return self::SUCCESS;
         }
 
-        $user->forgetTwoFactor();
+        $closedSessions = TokenIssuer::withUserLocked($user, function () use ($user): int {
+            $user->forgetTwoFactor();
 
-        $closedSessions = 0;
-        if (! $this->option('keep-sessions') && method_exists($user, 'tokens')) {
-            $closedSessions = $user->tokens()->delete();
-        }
+            return $this->option('keep-sessions') ? 0 : TokenIssuer::revokeAllTokens($user);
+        });
 
         AuthEvent::dispatch('auth.two_factor.reset', [
             'scope' => $scope,
