@@ -119,6 +119,9 @@ class TenantMembershipGate
      * la usan este gate y `MkMultiTenantPlugin`, así que no se duplica.
      *
      *  1. Es su propio tenant (`getTenantId()`, comparado como string).
+     *     Si no lo es y la clave de `mk_director.tenant.model` es numérica, un
+     *     header que no son dígitos no es tenant de nadie: false, sin pasar
+     *     por 2 ni 3 ({@see keyHolds()}).
      *  2. `belongsToTenant($tenantId)` dice que sí (por defecto, sólo su propio
      *     tenant; un proyecto lo sobreescribe para leer su tabla de membresías).
      *  3. Tiene la ability `mk_director.tenant.cross_tenant_ability` (default
@@ -141,11 +144,36 @@ class TenantMembershipGate
             return true;
         }
 
+        // A header the tenant key cannot hold names no tenant. Refused here,
+        // before a membership lookup or a scoped query sends it to a numeric
+        // column, which PostgreSQL rejects with a 500.
+        if (! $this->keyHolds($tenantId)) {
+            return false;
+        }
+
         if (method_exists($user, 'belongsToTenant') && $user->belongsToTenant($tenantId)) {
             return true;
         }
 
         return self::holdsCrossTenantAbility($user);
+    }
+
+    /**
+     * Can the key of `mk_director.tenant.model` hold `$tenantId`? A model with
+     * a numeric key (`$keyType` `int`, Eloquent's default) holds digits only;
+     * a string key, or no model configured, holds anything.
+     */
+    protected function keyHolds(string|int $tenantId): bool
+    {
+        $model = $this->config->get('mk_director.tenant.model');
+
+        if (! is_string($model) || ! class_exists($model)) {
+            return true;
+        }
+
+        return ! in_array((new $model)->getKeyType(), ['int', 'integer'], true)
+            || is_int($tenantId)
+            || ctype_digit($tenantId);
     }
 
     /**

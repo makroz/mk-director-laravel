@@ -12,6 +12,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > `canMk()`**, y no avisa. El cableado correcto (`path repository` con symlink)
 > está en `docs/guides/ARRANQUE.md` del monorepo.
 
+## [UNRELEASED] — Un header de tenant que la clave numérica no admite es 403
+
+### Fixed
+
+- **Con tenants de clave numérica, un header que no es un número daba 500** a quien tiene la ability de cruzar tenants
+  (`tenancy.any`): `TenantMembershipGate` lo dejaba pasar y PostgreSQL rechazaba la consulta sobre la columna entera. Ahora,
+  si el modelo de `mk_director.tenant.model` tiene `$keyType` `int`, un header que no son dígitos no es tenant de nadie:
+  `403 ERR_TENANT_MISMATCH` para todos, antes de llamar a `belongsToTenant()` (el override de un proyecto ya no recibe un
+  texto que su tabla no admite). Igual que los runtimes Go y Rust. Sin `tenant.model`, o con clave string, no cambia nada.
+
 ## [UNRELEASED] — El alta masiva valida cada ítem con su `store_request`
 
 ### Fixed
