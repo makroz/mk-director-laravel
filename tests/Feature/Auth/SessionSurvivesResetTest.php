@@ -536,3 +536,25 @@ test('🔴 si la clave vive en otra tabla, un reset que se cruza también se ve'
     expect(fn () => $issuer->issueTokenPair($user))->toThrow(StaleCredentialsException::class)
         ->and(PersonalAccessToken::query()->count())->toBe(0);
 });
+
+test('🔴 tampoco se salva si la tabla conserva una columna de contraseña que nadie usa', function () {
+    Schema::create('crossed_people', function ($t) {
+        $t->id();
+        $t->string('password');
+    });
+    Schema::create('crossed_customers', function ($t) {
+        $t->uuid('id')->primary();
+        $t->string('auth_scope')->default('customer');
+        $t->foreignId('person_id');
+        $t->string('password')->nullable();
+    });
+    $person = CrossedPerson::create(['password' => Hash::make('old-secret')]);
+    CrossedCustomer::create(['auth_scope' => 'customer', 'person_id' => $person->getKey()]);
+
+    $user = CrossedCustomer::query()->firstOrFail();
+    expect(Hash::check('old-secret', $user->getAuthPassword()))->toBeTrue();
+    CrossedCustomer::query()->firstOrFail()->setAuthPassword('new-secret');
+
+    expect(fn () => app(TokenIssuer::class)->issueTokenPair($user))->toThrow(StaleCredentialsException::class)
+        ->and(PersonalAccessToken::query()->count())->toBe(0);
+});

@@ -30,6 +30,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `TokenIssuer::issueTokenPair()` puede tirar `StaleCredentialsException` (extiende `AuthenticationException`: `401` si nadie la
   captura) cuando la contraseña de la base ya no es la del `$user` recibido, o la cuenta se borró. Un código propio que cambia
   la contraseña y después abre la sesión tiene que pasar el modelo ya guardado, no una copia leída antes.
+- Un refresh toma la fila del usuario antes que los tokens. Una transacción propia que borra los tokens y **después** escribe al
+  usuario puede trabarse con él (`deadlock detected`): usar `TokenIssuer::revokeAllTokens()`, o escribir al usuario primero.
 - Los desafíos y enrolamientos en curso al desplegar esta versión dejan de valer (viven 5 y 15 minutos): hay que volver a entrar.
 
 ## [UNRELEASED] — Un header de tenant que la clave numérica no admite es 403

@@ -272,15 +272,17 @@ class TokenIssuer
 
         $column = $user->getAuthPasswordName();
         $loaded = $user->getRawOriginal();
+        $stored = $row->getRawOriginal();
 
-        if (array_key_exists($column, $loaded)) {
-            return (string) $loaded[$column] !== (string) $row->getRawOriginal($column);
+        // La tabla tiene la columna y `$user` se leyó sin ella: no hay con qué comparar.
+        if (array_key_exists($column, $stored) && ! array_key_exists($column, $loaded)) {
+            return false;
         }
 
-        // Sin la columna en la tabla, la clave vive en otro lado y el modelo la da
-        // por `getAuthPassword()`. Con ella en la tabla, `$user` se leyó en parte.
-        return ! array_key_exists($column, $row->getRawOriginal())
-            && (string) $user->getAuthPassword() !== (string) $row->getAuthPassword();
+        // La columna, y lo que el modelo da por `getAuthPassword()`: la clave puede
+        // vivir en otra tabla, también si ésta conserva una columna que nadie usa.
+        return (string) ($loaded[$column] ?? '') !== (string) ($stored[$column] ?? '')
+            || (string) $user->getAuthPassword() !== (string) $row->getAuthPassword();
     }
 
     /**
