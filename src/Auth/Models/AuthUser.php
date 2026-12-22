@@ -125,14 +125,20 @@ abstract class AuthUser extends Authenticatable implements AuthenticatableContra
      * Al borrar la cuenta se van sus tokens, sus roles y sus permisos directos.
      *
      * 🔴 `role_user` Y `ability_user` SON POLIMÓRFICAS: la base no tiene una FK
-     * que las limpie. Medido en NetPizza: `DELETE /api/admins/{id}` (CRUDSmart,
-     * que borra el modelo directo) dejaba las tres cosas colgando, y el
-     * Repository que sí las limpiaba no está en ese camino. Acá corre venga de
-     * donde venga el borrado.
+     * que las limpie. Medido en un piloto: `DELETE /api/admins/{id}` (CRUDSmart,
+     * que borra el modelo directo) dejaba las tres cosas colgando. Acá corre
+     * venga de donde venga el borrado, así que un Repository no tiene que
+     * limpiarlas a mano.
      *
      * Va en `deleted` y no en `deleting`: si el borrado falla —una FK que lo
      * bloquea—, la cuenta sigue viva y no puede quedarse sin sus permisos. Con
      * soft delete no hace nada, para que `restore()` la devuelva entera.
+     *
+     * 🔴 `deleted` también fija el orden de bloqueo: primero la fila del usuario
+     * (la toma el `DELETE`) y después sus tokens, el mismo orden que el login y
+     * el refresh ({@see TokenIssuer::withUserLocked()}). Borrar los tokens antes
+     * de tocar la fila, dentro de una transacción, puede trabarse con un refresh
+     * de ese usuario (`deadlock detected`).
      *
      * También su vínculo con Google/Apple (`mk_social_identities`, tampoco
      * tiene FK): si no, la fila guardaba el correo de una cuenta que ya no
