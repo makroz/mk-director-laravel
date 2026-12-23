@@ -12,6 +12,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > `canMk()`**, y no avisa. El cableado correcto (`path repository` con symlink)
 > está en `docs/guides/ARRANQUE.md` del monorepo.
 
+## [UNRELEASED] — Un reset tampoco deja un vínculo con Google o Apple
+
+### Security
+
+- **Vincular Google o Apple mientras se cruzaba un reset de contraseña dejaba el vínculo**, y con él una entrada a la cuenta
+  después del reset. Ahora el vínculo se guarda con la fila del usuario tomada y sólo si la sesión sigue abierta y la
+  contraseña no cambió (`TokenIssuer::sessionStillOpen()`). Si no, contesta el mismo `422` que la prueba equivocada, y el
+  código no se gasta.
+
+### Fixed
+
+- **Un login social que se cruzaba con un cambio de contraseña respondía `404 No hay una cuenta vinculada a este acceso.`**
+  aunque el vínculo estaba. Google o Apple prueban quién es sin la contraseña: ahora entra. Si la cuenta se borró en el
+  medio, sigue siendo ese `404`. Un código propio que abre una sesión sin contraseña lo dice con
+  `$request->attributes->set(TokenIssuer::WITHOUT_PASSWORD_ATTRIBUTE, true)` antes de `issueTokenPair($user, $request)`.
+
 ## [UNRELEASED] — Ninguna sesión sobrevive a un reset de contraseña
 
 ### Security

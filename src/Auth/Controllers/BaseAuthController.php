@@ -1449,12 +1449,7 @@ abstract class BaseAuthController extends BaseController
             });
 
         if ($user === null) {
-            return $this->sendError(
-                'No hay una cuenta vinculada a este acceso.',
-                [],
-                404,
-                'ERR_SOCIAL_ACCOUNT_NOT_FOUND',
-            );
+            return $this->socialAccountNotFound();
         }
 
         if (! $this->userHasValidStatus($user)) {
@@ -1476,16 +1471,20 @@ abstract class BaseAuthController extends BaseController
             return $gate;
         }
 
+        // El proveedor dijo quién es, no la contraseña: si cambió en el medio, entra igual.
+        $request->attributes->set(TokenIssuer::WITHOUT_PASSWORD_ATTRIBUTE, true);
+
         try {
             return $this->issueSessionResponse($request, $user);
         } catch (StaleCredentialsException) {
-            return $this->sendError(
-                'No hay una cuenta vinculada a este acceso.',
-                [],
-                404,
-                'ERR_SOCIAL_ACCOUNT_NOT_FOUND',
-            );
+            // La cuenta se borró mientras entraba.
+            return $this->socialAccountNotFound();
         }
+    }
+
+    private function socialAccountNotFound(): JsonResponse
+    {
+        return $this->sendError('No hay una cuenta vinculada a este acceso.', [], 404, 'ERR_SOCIAL_ACCOUNT_NOT_FOUND');
     }
 
     /**
@@ -1592,12 +1591,7 @@ abstract class BaseAuthController extends BaseController
         ]);
 
         if ($proof === 'password' && ! Hash::check($data['current_password'], (string) $user->getAuthPassword())) {
-            return $this->sendError(
-                'Contraseña actual incorrecta.',
-                ['current_password' => ['Contraseña actual incorrecta.']],
-                422,
-                'ERR_VALIDATION',
-            );
+            return $this->socialLinkProofRefused($proof);
         }
 
         $code = (string) ($data['code'] ?? '');
@@ -1646,9 +1640,13 @@ abstract class BaseAuthController extends BaseController
             );
         }
 
+        // 🔴 CON LA FILA DEL USUARIO TOMADA y la sesión todavía abierta: el vínculo es
+        // otra forma de entrar, y un reset que se cruzó ya le sacó la suya a quien
+        // tenía la contraseña vieja. Sin eso el vínculo quedaba, y con él la entrada.
+        //
         // El código y el vínculo van juntos: si guardar el vínculo falla, el
         // código no queda gastado; si otra request ganó el código, no se vincula.
-        $linked = DB::transaction(function () use ($proof, $identifier, $code, $owner, $user, $identity): bool {
+        $linked = TokenIssuer::withUserLocked($user, fn (?Model $row): bool => TokenIssuer::sessionStillOpen($user, $row) && DB::transaction(function () use ($proof, $identifier, $code, $owner, $user, $identity): bool {
             if ($proof === 'code' && ! $this->emailOtpService()->consume($this->authScope(), 'social_link', $identifier, $code)) {
                 return false;
             }
@@ -1658,10 +1656,10 @@ abstract class BaseAuthController extends BaseController
             }
 
             return true;
-        });
+        }));
 
         if (! $linked) {
-            return $this->socialLinkCodeVerdictResponse(OtpVerifyResult::NotFound);
+            return $this->socialLinkProofRefused($proof);
         }
 
         if ($provider === 'apple' && ($data['authorization_code'] ?? '') !== '') {
@@ -1818,6 +1816,26 @@ abstract class BaseAuthController extends BaseController
         $owner = $this->findLinkedSocialUser($reauth);
 
         return $owner !== null && (string) $owner->getAuthIdentifier() === (string) $user->getAuthIdentifier();
+    }
+
+    /**
+     * La prueba no alcanzó, o dejó de valer mientras se vinculaba: la misma
+     * respuesta, que no dice que hubo un reset.
+     *
+     * @param  'password'|'code'|'reauth'  $proof
+     */
+    private function socialLinkProofRefused(string $proof): JsonResponse
+    {
+        return match ($proof) {
+            'password' => $this->sendError(
+                'Contraseña actual incorrecta.',
+                ['current_password' => ['Contraseña actual incorrecta.']],
+                422,
+                'ERR_VALIDATION',
+            ),
+            'code' => $this->socialLinkCodeVerdictResponse(OtpVerifyResult::NotFound),
+            'reauth' => $this->invalidSocialReauth(),
+        };
     }
 
     private function invalidSocialReauth(): JsonResponse
