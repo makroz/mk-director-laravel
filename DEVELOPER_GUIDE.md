@@ -1143,7 +1143,7 @@ estado de la cuenta. Medido en el piloto NetPizza, con la cadena HTTP real:
 
 **Ninguna sesión sobrevive a un reset de contraseña**, tampoco la que se estaba abriendo en ese momento. Todo lo que abre o cierra sesiones (login, segundo factor, login social, refresh, `logout`, `logout-all`, reset y cambio de clave) toma primero la fila del usuario con `TokenIssuer::withUserLocked($user, $paso)` y después toca los tokens. Dos reglas para el código propio:
 
-- `issueTokenPair($user)` compara la contraseña cargada en `$user` con la de la base y tira `StaleCredentialsException` (`401` si nadie la captura) cuando cambió o la cuenta se borró. Pasale el modelo que acabás de guardar, no una copia leída antes del cambio. Un `$user` leído sin la columna de la contraseña no se compara.
+- `issueTokenPair($user)` compara la contraseña cargada en `$user` con la de la base y tira `StaleCredentialsException` (`401` si nadie la captura) cuando cambió o la cuenta se borró. Pasale el modelo que acabás de guardar, no una copia leída antes del cambio. Un `$user` leído sin la columna de la contraseña no se compara. El login social tampoco la compara (Google o Apple prueban quién es sin ella): lo dice con el atributo del pedido `TokenIssuer::WITHOUT_PASSWORD_ATTRIBUTE`, y sólo pide que la cuenta siga estando.
 - Para cerrar sesiones usá `TokenIssuer::revokeAllTokens($user)` o `revokeOtherTokens($user, $actor)`, no `$user->tokens()->delete()`: sin la fila tomada, el borrado no ve los tokens que otro pedido todavía no confirmó. 🔴 Y en una transacción que además escribe al usuario (borrar la cuenta, bloquearla), los tokens van **después** de la fila: al revés, se traba con un refresh que se cruza y PostgreSQL corta una de las dos (`deadlock detected`). `revokeAllTokens()` ya toma la fila primero. Un reset propio que guarda la clave y después borra los tokens **en la misma transacción** ya la tiene tomada.
 
 **Estado de la cuenta — una sola regla, tres puertas.** `Mk\Director\Auth\Services\AccountStatus::allowsAuthentication()` la aplican login (y forgot/reset), el refresh y `mk.auth` **en cada request**:
@@ -3658,6 +3658,10 @@ endpoint contesta si la contraseña es la correcta.
   ⚠️ Entre buscar al dueño y guardar no hay candado: dos pedidos a la vez por
   la misma identidad SIN dueño los gana el último (`updateOrInsert`). Hace
   falta la contraseña de cada cuenta y un ID token válido de esa identidad.
+- 🔴 El vínculo se guarda con la fila del usuario tomada y sólo si la sesión sigue
+  abierta y la contraseña no cambió (`TokenIssuer::sessionStillOpen()`): un reset
+  que se cruza no deja el vínculo, y contesta el mismo 422 que la prueba
+  equivocada. Un vínculo hecho **antes** del reset sí queda.
 - El email del proveedor no tiene que coincidir con el de la cuenta.
 - Con Apple, el código se canjea y se guarda el refresh token como en el
   login (§ 3.22.5), para poder revocar al borrar la cuenta.
