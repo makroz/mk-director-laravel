@@ -579,14 +579,9 @@ test('una cuenta sin contraseña en ninguna tabla abre sesión también con el m
         $t->string('auth_scope')->default('guest');
     });
     CrossedGuest::create(['auth_scope' => 'guest']);
-    Model::preventAccessingMissingAttributes();
+    $user = CrossedGuest::query()->firstOrFail();
 
-    try {
-        $user = CrossedGuest::query()->firstOrFail();
-
-        expect(app(TokenIssuer::class)->issueTokenPair($user))->toHaveKeys(['access', 'refresh'])
-            ->and(TokenIssuer::passwordHashOf($user))->toBe('');
-    } finally {
-        Model::preventAccessingMissingAttributes(false);
-    }
+    expect(Model::preventsAccessingMissingAttributes())->toBeTrue()
+        ->and(app(TokenIssuer::class)->issueTokenPair($user))->toHaveKeys(['access', 'refresh'])
+        ->and(TokenIssuer::passwordHashOf($user))->toBe('');
 });
