@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\Query\Grammars\SQLiteGrammar;
 use Illuminate\Foundation\Providers\FoundationServiceProvider;
+use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -107,6 +109,22 @@ final class CrossedGuest extends AuthUser
     protected $table = 'crossed_guests';
 
     protected $fillable = ['auth_scope'];
+
+    protected $guarded = [];
+
+    protected $casts = [];
+
+    public $timestamps = false;
+}
+
+/** Un usuario que se borra con papelera. */
+final class CrossedTrashable extends AuthUser
+{
+    use SoftDeletes;
+
+    protected $table = 'crossed_trashables';
+
+    protected $fillable = ['auth_scope', 'password'];
 
     protected $guarded = [];
 
@@ -514,6 +532,28 @@ test('🔴 `issueTokenPair()` con un usuario leído antes del reset tira StaleCr
     expect(fn () => app(TokenIssuer::class)->issueTokenPair($user))->toThrow(StaleCredentialsException::class);
     expectNoSessionLeft();
 });
+
+test('🔴 una cuenta que fue a la papelera en el medio no abre sesión ni cambia cómo entra', function (bool $withoutPassword) {
+    Schema::create('crossed_trashables', function ($t) {
+        $t->uuid('id')->primary();
+        $t->string('auth_scope')->default('trashable');
+        $t->string('password');
+        $t->softDeletes();
+    });
+    CrossedTrashable::create(['auth_scope' => 'trashable', 'password' => Hash::make('old-secret')]);
+    $user = CrossedTrashable::query()->firstOrFail();
+    $request = Request::create('/login', 'POST');
+    $request->attributes->set(TokenIssuer::WITHOUT_PASSWORD_ATTRIBUTE, $withoutPassword);
+    CrossedTrashable::query()->firstOrFail()->delete();
+
+    expect(fn () => app(TokenIssuer::class)->issueTokenPair($user, $request))->toThrow(StaleCredentialsException::class)
+        ->and(TokenIssuer::withUserLocked($user, fn (?Model $row): bool => TokenIssuer::sessionStillOpen($user, $row)))->toBeFalse()
+        ->and(PersonalAccessToken::query()->count())->toBe(0);
+
+    // Restaurada, entra como siempre.
+    CrossedTrashable::onlyTrashed()->firstOrFail()->restore();
+    expect(app(TokenIssuer::class)->issueTokenPair($user, $request))->toHaveKeys(['access', 'refresh']);
+})->with(['con la contraseña' => [false], 'con Google o Apple' => [true]]);
 
 test('un usuario leído sin la columna de la contraseña, o que acaba de cambiarla, abre su sesión como siempre', function () {
     $issuer = app(TokenIssuer::class);

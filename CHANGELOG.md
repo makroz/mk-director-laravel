@@ -27,6 +27,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   aunque el vínculo estaba. Google o Apple prueban quién es sin la contraseña: ahora entra. Si la cuenta se borró en el
   medio, sigue siendo ese `404`. Un código propio que abre una sesión sin contraseña lo dice con
   `$request->attributes->set(TokenIssuer::WITHOUT_PASSWORD_ATTRIBUTE, true)` antes de `issueTokenPair($user, $request)`.
+- **Una cuenta que iba a la papelera (`SoftDeletes`) mientras alguien entraba dejaba la sesión guardada**: contestaba `200`, y
+  esos tokens volvían a servir si la cuenta se restauraba. Vincular Google o Apple en ese momento también guardaba el vínculo.
+  Ahora es como una borrada del todo: `TokenIssuer::withUserLocked()` le pasa `null` al paso.
 
 ## [UNRELEASED] — Ninguna sesión sobrevive a un reset de contraseña
 

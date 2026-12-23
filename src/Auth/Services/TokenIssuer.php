@@ -241,7 +241,8 @@ class TokenIssuer
 
     /**
      * Corre `$step` con la fila del usuario tomada (`FOR UPDATE`) en una
-     * transacción, y le pasa esa fila recién leída (null si ya no está).
+     * transacción, y le pasa esa fila recién leída (null si ya no está, o si fue
+     * a la papelera: una cuenta borrada no abre sesión ni cambia cómo entra).
      *
      * 🔴 TODO LO QUE ABRE O CIERRA SESIONES PASA POR ACÁ: primero la fila del
      * usuario, después los tokens. Un reset de contraseña toma esa misma fila al
@@ -263,9 +264,11 @@ class TokenIssuer
             return $step(null);
         }
 
-        return $user->getConnection()->transaction(static fn (): mixed => $step(
-            $user->newQueryWithoutScopes()->lockForUpdate()->find($user->getKey()),
-        ));
+        return $user->getConnection()->transaction(static function () use ($user, $step): mixed {
+            $row = $user->newQueryWithoutScopes()->lockForUpdate()->find($user->getKey());
+
+            return $step($row !== null && method_exists($row, 'trashed') && $row->trashed() ? null : $row);
+        });
     }
 
     /**
