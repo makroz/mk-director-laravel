@@ -105,6 +105,13 @@ class TokenIssuer
     public const PUBLIC_DEVICE_FIELD = 'public_device';
 
     /**
+     * Atributo del pedido (`$request->attributes`: el cliente no puede mandarlo) de
+     * quien entró sin su contraseña, con Google o Apple. {@see issueTokenPair()} no
+     * la compara: que haya cambiado en el medio no dice nada de esta sesión.
+     */
+    public const WITHOUT_PASSWORD_ATTRIBUTE = 'mk.auth.without_password';
+
+    /**
      * @param  bool|null  $rotateOnRefresh  null = `mk_director.auth.refresh.rotate_on_refresh`
      */
     public function __construct(
@@ -190,7 +197,9 @@ class TokenIssuer
      * si su contraseña sigue siendo la de `$user`, que es con la que el pedido
      * probó quién es. Sin eso, un login que leyó al usuario justo antes de un
      * reset insertaba sus tokens después de que el reset borrara las sesiones, y
-     * quien tenía la clave vieja quedaba adentro.
+     * quien tenía la clave vieja quedaba adentro. Un login con Google o Apple no
+     * probó la contraseña ({@see WITHOUT_PASSWORD_ATTRIBUTE}): sólo se pide que la
+     * cuenta siga estando.
      *
      * @return array{access: NewAccessToken, refresh: string}
      *
@@ -207,8 +216,11 @@ class TokenIssuer
             $idle = min($idle, $this->refreshTtl());
         }
 
-        return self::withUserLocked($user, function (?Model $row) use ($user, $jkt, $idle): array {
-            if (self::passwordChanged($user, $row)) {
+        $withoutPassword = (bool) $request?->attributes->get(self::WITHOUT_PASSWORD_ATTRIBUTE, false);
+
+        return self::withUserLocked($user, function (?Model $row) use ($user, $jkt, $idle, $withoutPassword): array {
+            // Con la fila en la mano, sin contraseña que comparar, la cuenta está.
+            if (! ($withoutPassword && $row !== null) && self::passwordChanged($user, $row)) {
                 throw new StaleCredentialsException;
             }
 
@@ -229,7 +241,8 @@ class TokenIssuer
 
     /**
      * Corre `$step` con la fila del usuario tomada (`FOR UPDATE`) en una
-     * transacción, y le pasa esa fila recién leída (null si ya no está).
+     * transacción, y le pasa esa fila recién leída (null si ya no está, o si fue
+     * a la papelera: una cuenta borrada no abre sesión ni cambia cómo entra).
      *
      * 🔴 TODO LO QUE ABRE O CIERRA SESIONES PASA POR ACÁ: primero la fila del
      * usuario, después los tokens. Un reset de contraseña toma esa misma fila al
@@ -251,9 +264,30 @@ class TokenIssuer
             return $step(null);
         }
 
-        return $user->getConnection()->transaction(static fn (): mixed => $step(
-            $user->newQueryWithoutScopes()->lockForUpdate()->find($user->getKey()),
-        ));
+        return $user->getConnection()->transaction(static function () use ($user, $step): mixed {
+            $row = $user->newQueryWithoutScopes()->lockForUpdate()->find($user->getKey());
+
+            return $step($row !== null && method_exists($row, 'trashed') && $row->trashed() ? null : $row);
+        });
+    }
+
+    /**
+     * ¿La sesión con la que llegó `$user` sigue abierta y es de la misma
+     * contraseña? Con la fila tomada ({@see withUserLocked()}) y antes de cambiar
+     * cómo entra: la que un reset cerró en el medio no cambia nada. Una sesión que
+     * no es un token guardado (la cookie de Sanctum) sólo compara la contraseña.
+     */
+    public static function sessionStillOpen(Authenticatable $user, ?Model $row): bool
+    {
+        if (self::passwordChanged($user, $row)) {
+            return false;
+        }
+
+        $token = method_exists($user, 'currentAccessToken') ? $user->currentAccessToken() : null;
+
+        return ! $token instanceof PersonalAccessToken
+            || ! $token->exists
+            || self::tokenModelClass()::query()->whereKey($token->getKey())->exists();
     }
 
     /**

@@ -391,20 +391,49 @@ test('Google: una identidad YA vinculada entra con la misma sesión que el login
     expect($me->getStatusCode())->toBe(200);
 });
 
-test('🔴 un login social que se cruza con un reset se rechaza y no abre ninguna sesión', function () {
+/** Corre `$other` una vez, justo antes de la transacción de lo que sigue: el último momento en que otro pedido le gana la fila. */
+function crossSocial(Closure $other): object
+{
+    $run = (object) ['crossed' => false];
+    DB::connection()->beforeStartingTransaction(function ($connection) use ($run, $other): void {
+        if ($run->crossed || $connection->transactionLevel() > 0) {
+            return;
+        }
+        $run->crossed = true;
+        $other();
+    });
+
+    return $run;
+}
+
+/** Lo que deja un reset: la clave nueva y ninguna sesión. */
+function resetDiner(): void
+{
+    SocialDiner::query()->firstOrFail()->setAuthPassword('new-secret');
+    PersonalAccessToken::query()->delete();
+}
+
+test('🔴 un login social que se cruza con un cambio de contraseña entra: Google no la prueba', function () {
     fakeJwks();
     linkDiner($this->diner, 'google', 'google-sub-1');
-    $crossed = false;
-    DB::connection()->beforeStartingTransaction(function () use (&$crossed): void {
-        if (! $crossed) {
-            $crossed = true;
-            SocialDiner::query()->firstOrFail()->setAuthPassword('new-secret');
-        }
-    });
+    $run = crossSocial(resetDiner(...));
 
     [$status, $body] = socialPost($this, 'google', ['id_token' => googleToken()]);
 
-    expect($crossed)->toBeTrue();
+    expect($run->crossed)->toBeTrue();
+    expect($status)->toBe(200, json_encode($body));
+    $me = $this->httpGet('/api/customer/auth/me', ['HTTP_AUTHORIZATION' => 'Bearer '.$body['data']['access_token']]);
+    expect($me->getStatusCode())->toBe(200);
+});
+
+test('🔴 un login social cuya cuenta se borra en el medio es un 404 y no abre sesión', function () {
+    fakeJwks();
+    linkDiner($this->diner, 'google', 'google-sub-1');
+    $run = crossSocial(fn () => SocialDiner::query()->toBase()->delete());
+
+    [$status, $body] = socialPost($this, 'google', ['id_token' => googleToken()]);
+
+    expect($run->crossed)->toBeTrue();
     expect($status)->toBe(404, json_encode($body));
     expect(socialErr($body))->toBe('ERR_SOCIAL_ACCOUNT_NOT_FOUND');
     expectNoSession();
@@ -1297,6 +1326,57 @@ test('🔴 una cuenta sin contraseña que manda `current_password` (o nada): 422
     }
 
     expect(DB::table('mk_social_identities')->where('provider', 'google')->count())->toBe(0);
+});
+
+test('🔴 vincular mientras se cruza un reset no deja el vínculo: contesta como la prueba equivocada', function (string $proof, string $field) {
+    fakeJwks();
+    $diner = $this->diner;
+    if ($proof !== 'password') {
+        $this->diner->delete();
+        $diner = passwordlessDiner(verified: $proof === 'code');
+        linkDiner($diner, 'apple', '001234.apple-sub.0001');
+    }
+    $nonce = ['nonce' => hash('sha256', 'n')];
+    [$right, $wrong] = match ($proof) {
+        'password' => [['current_password' => 'secret'], ['current_password' => 'not-it']],
+        'code' => [['code' => linkCodeRequest($this, $diner)[2]], ['code' => 'not-it']],
+        'reauth' => [
+            ['reauth_provider' => 'apple', 'reauth_nonce' => 'n', 'reauth_id_token' => appleToken($nonce)],
+            ['reauth_provider' => 'apple', 'reauth_nonce' => 'n', 'reauth_id_token' => appleToken($nonce + ['sub' => 'other'])],
+        ],
+    };
+    $before = linksOf($diner);
+    [$wrongStatus, $wrongBody] = linkPost($this, $diner, 'google', ['id_token' => googleToken()] + $wrong);
+    $token = app(Mk\Director\Auth\Services\TokenIssuer::class)->issueTokenPair($diner)['access']->plainTextToken;
+    $run = crossSocial(resetDiner(...));
+
+    $response = $this->httpPost('/api/customer/auth/me/social/google', ['id_token' => googleToken()] + $right, ['HTTP_AUTHORIZATION' => 'Bearer '.$token]);
+    $body = (array) json_decode((string) $response->getContent(), true);
+
+    expect($run->crossed)->toBeTrue()
+        ->and($response->getStatusCode())->toBe(422, json_encode($body))
+        ->and(array_keys(linkErrors($body)))->toBe([$field])
+        ->and([422, $body])->toBe([$wrongStatus, $wrongBody])
+        ->and(linksOf($diner))->toBe($before)
+        // El código no se gastó en un vínculo que no se hizo.
+        ->and(DB::table('verification_codes')->whereNotNull('consumed_at')->count())->toBe(0);
+})->with([
+    'con la contraseña' => ['password', 'current_password'],
+    'con el código' => ['code', 'code'],
+    'volviendo a entrar' => ['reauth', 'reauth_id_token'],
+]);
+
+test('🔴 vincular mientras se cierran todas las sesiones no deja el vínculo', function () {
+    fakeJwks();
+    $token = app(Mk\Director\Auth\Services\TokenIssuer::class)->issueTokenPair($this->diner)['access']->plainTextToken;
+    $run = crossSocial(fn () => PersonalAccessToken::query()->delete());
+
+    $input = ['id_token' => googleToken(), 'current_password' => 'secret'];
+    $response = $this->httpPost('/api/customer/auth/me/social/google', $input, ['HTTP_AUTHORIZATION' => 'Bearer '.$token]);
+
+    expect($run->crossed)->toBeTrue()
+        ->and($response->getStatusCode())->toBe(422)
+        ->and(linksOf($this->diner))->toBe([]);
 });
 
 test('🔴 una cuenta CON contraseña no vincula con un código: sigue pidiendo la contraseña', function () {
