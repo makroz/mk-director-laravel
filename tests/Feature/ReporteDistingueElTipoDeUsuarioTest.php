@@ -6,7 +6,9 @@ use Illuminate\Bus\BusServiceProvider;
 use Illuminate\Foundation\Auth\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Validation\ValidationException;
 use Mk\Director\Auth\Models\AuthUser;
 use Mk\Director\Export\AsyncExportManager;
 use Mk\Director\Export\Contracts\CustomReportInterface;
@@ -175,4 +177,24 @@ test('una fila sin user_type (anterior a la columna) sigue siendo del id, con el
 
     expect(MkReport::query()->de($this->admin)->count())->toBe(1)
         ->and($reporte->fresh()->solicitante())->toBeInstanceOf(TuAdmin::class);
+});
+
+test('🔴 un id que no es uuid es un 404 sin consultar (PostgreSQL lo rechazaba: 500)', function (string $accion) {
+    $request = Request::create('/x', 'GET');
+    app()->instance('request', $request);
+    $request->setUserResolver(fn () => $this->admin);
+
+    DB::enableQueryLog();
+    $respuesta = app(MkReportController::class)->{$accion}($request, '7');
+
+    expect($respuesta->getStatusCode())->toBe(404)->and(DB::getQueryLog())->toBe([]);
+})->with(['status', 'download']);
+
+test('🔴 `_export` como lista es un 422, no un 500', function () {
+    $request = Request::create('/x', 'POST', ['_export' => ['x']]);
+    app()->instance('request', $request);
+    $request->setUserResolver(fn () => $this->admin);
+
+    expect(fn () => app(AsyncExportManager::class)->export($request, [], 'tu-abierto'))->toThrow(ValidationException::class)
+        ->and(MkReport::count())->toBe(0);
 });

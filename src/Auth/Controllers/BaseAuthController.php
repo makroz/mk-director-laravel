@@ -2479,7 +2479,22 @@ abstract class BaseAuthController extends BaseController
             );
         }
 
-        $secret = $this->startTwoFactorEnrollment($user);
+        // Con la fila tomada: un reset pudo cerrar esta sesión, y otro pedido
+        // confirmar el enrolamiento, desde que se leyó la cuenta.
+        $secret = null;
+        $open = $this->withLockedUser($user, function () use ($user, &$secret): bool {
+            $secret = $this->userHasConfirmedTwoFactor($user) ? null : $this->startTwoFactorEnrollment($user);
+
+            return true;
+        });
+
+        if (! $open) {
+            return $this->sendError('No autenticado.', [], 401, 'ERR_UNAUTHENTICATED');
+        }
+
+        if ($secret === null) {
+            return $this->sendError('La verificación en dos pasos ya está activa.', [], 422, 'ERR_2FA_ALREADY_ENABLED');
+        }
 
         return $this->sendResponse(
             $this->twoFactorEnrollmentPayload($user, $secret),
@@ -2570,8 +2585,22 @@ abstract class BaseAuthController extends BaseController
         }
 
         $plain = $this->totpService()->generateRecoveryCodes();
-        $user->setAttribute('two_factor_recovery_codes', $this->totpService()->hashRecoveryCodes($plain));
-        $user->save();
+
+        // Se vuelve a mirar con la fila tomada: la sesión que un reset cerró
+        // después del código no se lleva una tanda nueva de llaves.
+        $saved = $this->withLockedUser($user, function () use ($user, $plain): bool {
+            if (! $this->userHasConfirmedTwoFactor($user)) {
+                return false;
+            }
+
+            $user->setAttribute('two_factor_recovery_codes', $this->totpService()->hashRecoveryCodes($plain));
+
+            return $user->save();
+        });
+
+        if (! $saved) {
+            return $this->sendError('Código inválido.', ['code' => ['Código inválido.']], 422, 'ERR_VALIDATION');
+        }
 
         return $this->sendResponse(['recovery_codes' => $plain], 'Códigos de recuperación regenerados.');
     }
@@ -2625,11 +2654,19 @@ abstract class BaseAuthController extends BaseController
             return $this->sendError('Código inválido.', ['code' => ['Código inválido.']], 422, 'ERR_VALIDATION');
         }
 
-        if (method_exists($user, 'forgetTwoFactor')) {
-            $user->forgetTwoFactor();
-        }
+        $disabled = $this->withLockedUser($user, function () use ($user): bool {
+            if (method_exists($user, 'forgetTwoFactor')) {
+                $user->forgetTwoFactor();
+            }
 
-        $this->revokeOtherTokens($user);
+            $this->revokeOtherTokens($user);
+
+            return true;
+        });
+
+        if (! $disabled) {
+            return $this->sendError('Código inválido.', ['code' => ['Código inválido.']], 422, 'ERR_VALIDATION');
+        }
 
         $this->dispatchAuthEventSafe('auth.two_factor.disabled', [
             'scope' => $this->authScope(),
@@ -2878,13 +2915,15 @@ abstract class BaseAuthController extends BaseController
      * No corre el paso (`false`) si la contraseña ya no es la que `$user` traía:
      * al releerlo se perdería con cuál entró este pedido, y la sesión se abriría
      * con una clave que ya no vale.
+     * Tampoco si la sesión del pedido se cerró en el medio: un reset no deja que
+     * una sesión que ya terminó cambie cómo se entra.
      *
      * @param  Closure(): bool  $step
      */
     protected function withLockedUser(Authenticatable $user, Closure $step): bool
     {
         return TokenIssuer::withUserLocked($user, function (?Model $row) use ($user, $step): bool {
-            if ($row === null || TokenIssuer::passwordChanged($user, $row)) {
+            if ($row === null || ! TokenIssuer::sessionStillOpen($user, $row)) {
                 return false;
             }
 

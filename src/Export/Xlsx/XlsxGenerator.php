@@ -5,14 +5,17 @@ declare(strict_types=1);
 namespace Mk\Director\Export\Xlsx;
 
 use Carbon\Carbon;
+use DateTimeInterface;
 use Mk\Director\Export\Support\ColumnDefinition;
 use Mk\Director\Export\Support\DateFormat;
 use Mk\Director\Export\Support\XlsxLayout;
+use PhpOffice\PhpSpreadsheet\Cell\DataType;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Style\Alignment;
 use PhpOffice\PhpSpreadsheet\Style\Fill;
 use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
+use Stringable;
 
 /**
  * Genera el XLSX acumulando las filas en un único Spreadsheet, por segmentos.
@@ -165,7 +168,7 @@ final class XlsxGenerator
 
         $ultima = XlsxLayout::columnLetter(max(0, count($this->headers) - 1));
 
-        $sheet->setCellValue('A1', $this->title);
+        $this->escribirCelda($sheet, 'A1', $this->title);
         $sheet->getStyle('A1')->getFont()->setBold(true)->setSize(14);
         $sheet->mergeCells('A1:'.$ultima.'1');
 
@@ -184,7 +187,7 @@ final class XlsxGenerator
         foreach ($this->headers as $clave => $rotulo) {
             $letra = XlsxLayout::columnLetter($indice);
 
-            $sheet->setCellValue($letra.$fila, (string) $rotulo);
+            $this->escribirCelda($sheet, $letra.$fila, (string) $rotulo);
             $sheet->getStyle($letra.$fila)->getFont()->setBold(true);
             $sheet->getStyle($letra.$fila)->getFill()
                 ->setFillType(Fill::FILL_SOLID)
@@ -225,7 +228,7 @@ final class XlsxGenerator
                 $valor = $row[$clave] ?? ($row[$indice] ?? '');
                 $letra = XlsxLayout::columnLetter($indice);
 
-                $sheet->setCellValue($letra.$fila, $valor);
+                $this->escribirCelda($sheet, $letra.$fila, $valor);
                 $this->aplicarFormato($sheet, $letra.$fila, (string) $clave, $valor);
 
                 $indice++;
@@ -233,6 +236,30 @@ final class XlsxGenerator
 
             $fila++;
         }
+    }
+
+    /**
+     * 🔴 Ningún dato es una fórmula. `setCellValue()` interpreta todo texto que
+     * empieza con `=`: un nombre escrito por un usuario salía como fórmula viva
+     * en la planilla del administrador, y una fórmula rota (`=((`) hacía fallar
+     * el archivo entero. `quotePrefix` evita que Excel la active al editar la
+     * celda.
+     */
+    private function escribirCelda(Worksheet $sheet, string $celda, mixed $valor): void
+    {
+        // Un `Stringable` termina siendo texto adentro de `setCellValue()`.
+        if ($valor instanceof Stringable && ! $valor instanceof DateTimeInterface) {
+            $valor = (string) $valor;
+        }
+
+        if (is_string($valor) && str_starts_with($valor, '=')) {
+            $sheet->setCellValueExplicit($celda, $valor, DataType::TYPE_STRING);
+            $sheet->getStyle($celda)->setQuotePrefix(true);
+
+            return;
+        }
+
+        $sheet->setCellValue($celda, $valor);
     }
 
     /**

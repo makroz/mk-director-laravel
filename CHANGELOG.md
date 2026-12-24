@@ -12,6 +12,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > `canMk()`**, y no avisa. El cableado correcto (`path repository` con symlink)
 > está en `docs/guides/ARRANQUE.md` del monorepo.
 
+## [UNRELEASED] — Un dato no es una fórmula en los reportes
+
+### Security
+
+- **Un texto que empieza con `=` salía como fórmula en el XLSX y en el CSV**: un usuario podía ponerla como nombre y quedaba
+  viva en la planilla del administrador; una fórmula rota (`=((`) hacía fallar el XLSX entero. Ahora en el XLSX es texto, y
+  en el CSV todo texto que empieza con `=`, `+`, `-` o `@` lleva un apóstrofo adelante. Los números con signo y los
+  teléfonos (`-50.25`, `+591 70000000`) quedan igual.
+- **Un dato con `\"` cerraba su celda en el CSV** y lo que seguía pasaba a ser otra. `CsvGenerator` ya no usa carácter de escape.
+
+### Fixed
+
+- `?_export[]=x` contesta `422` y un id de reporte que no es un uuid, `404`. Los dos eran un `500`.
+
+## [UNRELEASED] — `mk:module --with-rbac`: el alta y la edición de usuarios validan
+
+### Security
+
+- **El módulo generado guardaba cualquier contraseña**, también de una letra. Ahora pide de 8 a 255 caracteres, al crear y al
+  editar. El `email` tiene que ser un email.
+
+### Fixed
+
+- **Un campo obligatorio que faltaba, un email repetido o una contraseña con un carácter nulo daban `500`**. Ahora son un `422`
+  en el campo. Salen dos archivos más: `Requests/Store{Name}Request.php` y `Requests/Update{Name}Request.php`.
+- **Los módulos generados antes no cambian solos**: copiá los dos Requests y declaralos en el `$mkConfig` del controlador de
+  usuarios (`store_request` y `update_request`). 🔴 Antes sumá a los dos una regla por cada columna que hayas agregado: con un
+  Request declarado sólo se guarda lo que tiene regla (`write_only_validated`), y lo demás se pierde sin ningún error.
+
+## [UNRELEASED] — Un reset tampoco deja cambiar el segundo factor
+
+### Security
+
+- **Una sesión que un reset de contraseña cerraba en el medio todavía podía regenerar los códigos de recuperación, empezar un
+  enrolamiento o apagar el segundo factor.** Ahora las tres rutas vuelven a mirar la sesión y la contraseña con la fila del
+  usuario tomada. Regenerar y apagar contestan el mismo `422` que un código equivocado; `two-factor/enable`, `401`.
+- **`two-factor/enable` pisaba el enrolamiento que otro pedido confirmaba en ese momento**, y dejaba la cuenta sin segundo
+  factor. Ahora contesta `422 ERR_2FA_ALREADY_ENABLED`.
+
 ## [UNRELEASED] — Pedir otro código, contraseñas con un nulo y refresh a la vez
 
 ### Security
@@ -32,7 +71,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   códigos por `window_seconds`, uno por minuto mientras el último sirve; uno gastado o bloqueado no espera. La cuenta va en la
   caché, como los `throttle:` de las rutas. Para el comportamiento anterior: `MK_AUTH_OTP_THROTTLE_MAX=1`.
 - **Elegir una contraseña con un carácter nulo daba `500`** y, con código, lo gastaba. Ahora es un `422` y el código sigue
-  sirviendo. Los formularios propios que guardan una contraseña (alta, CRUD) tienen que sumar la regla.
+  sirviendo. Lo que genera `mk:make:auth-user` (alta, CRUD y `register`) ya trae la regla. **Los módulos generados antes** y los
+  formularios propios que guardan una contraseña tienen que sumarla a mano: `new NoNullCharacter` después de `'string'`.
 - **Buscar con una lista en lugar de un texto (`?q[]=a` o `?search[]=a`) respondía `500`** en todo listado de `CRUDSmart`. Ahora la
   lista sale sin buscar, y ese valor no se guarda en el estado del listado.
 - **Un filtro mal escrito (`?filter[status][]=1`, un operador que no existe, o una lista como valor) respondía `500`** en todo

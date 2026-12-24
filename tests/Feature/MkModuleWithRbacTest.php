@@ -18,7 +18,7 @@ use Symfony\Component\Console\Output\NullOutput;
  * Tests for `php artisan mk:module {Name} --with-rbac` (R-PKG-008).
  *
  * Cubre el spec RBAC-001..005:
- *  - RBAC-001: el scaffolder genera 20 archivos (User + Role + Ability + 2 pivots + 3 Policies + RbacService + ServiceProvider + 5 Migrations + 3 standard reusados).
+ *  - RBAC-001: el scaffolder genera 22 archivos (User + Role + Ability + 2 Requests + 2 pivots + 3 Policies + RbacService + ServiceProvider + 5 Migrations + 3 standard reusados).
  *  - RBAC-002: FK constraints con `cascadeOnDelete` en ambos lados de los pivots (R-RISK-001, hardening R3-014).
  *  - RBAC-003: Gate::policy auto-bind para los 3 modelos en el ServiceProvider.
  *  - RBAC-004: Default-deny (cada método Policy usa `hasAbility()`) + `before()` super-admin bypass.
@@ -75,13 +75,13 @@ test('MakeModuleCommand has overridable modulesPath() for testability', function
     expect($src)->toMatch('/function\s+modulesPath[\s\S]*?app_path\(/');
 });
 
-test('MakeModuleCommand generateRbacPack generates 15 non-migration + 5 migration files (20 total)', function () {
+test('MakeModuleCommand generateRbacPack generates 17 non-migration + 5 migration files (22 total)', function () {
     $src = (string) file_get_contents(dirname(__DIR__, 2).'/src/Console/Commands/MakeModuleCommand.php');
 
-    // 15 generateFile() calls para archivos no-migration (3 models + 3 controllers + 3 policies
+    // 17 generateFile() calls para archivos no-migration (3 models + 3 controllers + 2 requests + 3 policies
     // + 1 service + 1 dto + 1 contract + 1 repository + 1 routes + 1 provider)
     $genFileCalls = substr_count($src, '$this->generateFile(');
-    expect($genFileCalls)->toBeGreaterThanOrEqual(15);
+    expect($genFileCalls)->toBeGreaterThanOrEqual(17);
 
     // El array $migrations define 5 entries (user, role, ability, role_user pivot, ability_role pivot)
     // que se iteran con foreach para generar las 5 migrations.
@@ -247,7 +247,7 @@ test('mk:module TestRbac --with-rbac generates 20 files in tempdir with all toke
     $genRbac = $reflection->getMethod('generateRbacPack');
     $genRbac->invoke($command, 'TestRbac');
 
-    // ── Verificar 15 archivos no-migration ────────────────────────────
+    // ── Verificar 17 archivos no-migration ────────────────────────────
     $expectedNonMigration = [
         'Models/TestRbac.php',
         'Models/Role.php',
@@ -255,6 +255,8 @@ test('mk:module TestRbac --with-rbac generates 20 files in tempdir with all toke
         'Controllers/TestRbacController.php',
         'Controllers/RoleController.php',
         'Controllers/AbilityController.php',
+        'Requests/StoreTestRbacRequest.php',
+        'Requests/UpdateTestRbacRequest.php',
         'Policies/TestRbacPolicy.php',
         'Policies/RolePolicy.php',
         'Policies/AbilityPolicy.php',
@@ -290,7 +292,7 @@ test('mk:module TestRbac --with-rbac generates 20 files in tempdir with all toke
     );
     expect(count(array_unique($timestamps)))->toBe(5);
 
-    // ── Total: 20 archivos PHP ───────────────────────────────────────
+    // ── Total: 22 archivos PHP ───────────────────────────────────────
     $iterator = new RecursiveIteratorIterator(
         new RecursiveDirectoryIterator("{$this->tempDir}/TestRbac", FilesystemIterator::SKIP_DOTS)
     );
@@ -300,7 +302,7 @@ test('mk:module TestRbac --with-rbac generates 20 files in tempdir with all toke
             $phpFiles[] = $file->getPathname();
         }
     }
-    expect(count($phpFiles))->toBe(20);
+    expect(count($phpFiles))->toBe(22);
 
     // ── Tokens reemplazados en TODOS los archivos ─────────────────────
     foreach ($phpFiles as $file) {

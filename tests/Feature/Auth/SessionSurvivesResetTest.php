@@ -255,6 +255,8 @@ beforeEach(function () {
             Route::post('password/change', [CrossedAuthController::class, 'changePassword']);
             Route::post('two-factor/enable', [CrossedAuthController::class, 'enableTwoFactor']);
             Route::post('two-factor/confirm', [CrossedAuthController::class, 'confirmTwoFactor']);
+            Route::post('two-factor/recovery-codes', [CrossedAuthController::class, 'regenerateTwoFactorRecoveryCodes']);
+            Route::post('two-factor/disable', [CrossedAuthController::class, 'disableTwoFactor']);
         });
     });
 
@@ -450,6 +452,55 @@ test('🔴 confirmar el segundo factor con la sesión abierta, cruzado con un re
         ->and(crossUser()->two_factor_confirmed_at)->toBeNull();
     expectNoSessionLeft();
 })->with([1, 2]);
+
+test('🔴 una sesión que un reset cerró en el medio no cambia nada del segundo factor', function (string $path, int $nth, bool $enrolled) {
+    $session = crossLogin($this);
+    $factor = $enrolled ? crossEnroll() : null;
+    $before = crossUser()->only(['two_factor_secret', 'two_factor_recovery_codes']);
+    $run = crossAt($nth, crossReset(...));
+
+    [$status] = crossPost($this, 'two-factor/'.$path, [
+        'current_password' => 'old-secret',
+        'code' => $factor ? crossCode($factor['secret']) : '123456',
+    ], $session['access_token']);
+
+    expect($run->crossed)->toBeTrue()
+        ->and($status)->toBe($path === 'enable' ? 401 : 422)
+        ->and(crossUser()->only(['two_factor_secret', 'two_factor_recovery_codes']))->toBe($before)
+        ->and(crossUser()->two_factor_confirmed_at !== null)->toBe($enrolled);
+    expectNoSessionLeft();
+})->with([
+    'empezar a enrolar' => ['enable', 1, false],
+    'regenerar los códigos, antes de mirar el del autenticador' => ['recovery-codes', 1, true],
+    'regenerar los códigos, después de mirarlo' => ['recovery-codes', 2, true],
+    'apagarlo, antes de mirar el del autenticador' => ['disable', 1, true],
+    'apagarlo, después de mirarlo' => ['disable', 2, true],
+]);
+
+test('🔴 una sesión cerrada sin tocar la clave tampoco regenera los códigos', function () {
+    $session = crossLogin($this);
+    $factor = crossEnroll();
+    $before = crossUser()->two_factor_recovery_codes;
+    crossAt(2, fn () => PersonalAccessToken::query()->delete());
+
+    [$status] = crossPost($this, 'two-factor/recovery-codes', ['code' => crossCode($factor['secret'])], $session['access_token']);
+
+    expect($status)->toBe(422)->and(crossUser()->two_factor_recovery_codes)->toBe($before);
+});
+
+test('🔴 empezar a enrolar no pisa el enrolamiento que otro pedido confirmó en el medio', function () {
+    $session = crossLogin($this);
+    $confirmed = null;
+    crossAt(1, function () use (&$confirmed): void {
+        $confirmed = crossEnroll()['secret'];
+    });
+
+    [$status, $body] = crossPost($this, 'two-factor/enable', ['current_password' => 'old-secret'], $session['access_token']);
+
+    expect($status)->toBe(422)
+        ->and($body['__extraData']['code'])->toBe('ERR_2FA_ALREADY_ENABLED')
+        ->and(crossUser()->two_factor_secret)->toBe($confirmed);
+});
 
 // ─── Un reset que ya terminó: lo que quedó a medio camino ────────────────────
 
