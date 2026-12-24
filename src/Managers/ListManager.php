@@ -583,7 +583,7 @@ class ListManager
 
             if (is_array($value)) {
                 foreach ($value as $op => $val) {
-                    self::applyFilterOperator($query, $field, $op, $val);
+                    self::applyFilterOperator($query, $field, (string) $op, $val);
                 }
             } else {
                 $query->where($field, '=', $value);
@@ -608,11 +608,15 @@ class ListManager
         ];
 
         if (! array_key_exists($op, $operators)) {
-            throw new \InvalidArgumentException(sprintf(
+            throw new InvalidFilterException(sprintf(
                 'ListManager: unknown filter operator "%s". Allowed: %s.',
                 $op,
                 implode(', ', array_keys($operators)),
             ));
+        }
+
+        if (is_array($val)) {
+            throw new InvalidFilterException(sprintf('ListManager: the filter operator "%s" takes a single value, not a list.', $op));
         }
 
         $sqlOp = $operators[$op];
