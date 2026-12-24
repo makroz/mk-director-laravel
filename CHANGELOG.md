@@ -12,6 +12,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > `canMk()`**, y no avisa. El cableado correcto (`path repository` con symlink)
 > está en `docs/guides/ARRANQUE.md` del monorepo.
 
+## [UNRELEASED] — Una contraseña opcional hecha sólo de nulos
+
+### Fixed
+
+- **En una contraseña `nullable`, un valor hecho sólo de espacios y caracteres nulos (`"\0"`) daba `500`**: Laravel lo tomaba
+  como vacío y se salteaba `NoNullCharacter`. Ahora es un `422` en el campo. `null`, el texto vacío y un campo que no vino
+  siguen pasando. No hay que regenerar nada: el arreglo está en la regla.
+
 ## [UNRELEASED] — Un dato no es una fórmula en los reportes
 
 ### Security
