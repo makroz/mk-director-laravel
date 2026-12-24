@@ -30,6 +30,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Una cuenta que iba a la papelera (`SoftDeletes`) mientras alguien entraba dejaba la sesión guardada**: contestaba `200`, y
   esos tokens volvían a servir si la cuenta se restauraba. Vincular Google o Apple en ese momento también guardaba el vínculo.
   Ahora es como una borrada del todo: `TokenIssuer::withUserLocked()` le pasa `null` al paso.
+- **Un filtro con un valor que la columna no admite (`?filter[status]=abc` en una numérica) respondía `500` en PostgreSQL.**
+  Ahora es un `422` en `errors.filter`, en todo listado de `CRUDSmart`. Sin filtro, o con otro error de la base, el error
+  sigue saliendo como antes.
 
 ## [UNRELEASED] — Ninguna sesión sobrevive a un reset de contraseña
 
