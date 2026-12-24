@@ -191,6 +191,39 @@ test('the target must be something the scope sees, and hours stay within max_hou
     expect(DB::table('mk_help_share_links')->count())->toBe(0);
 });
 
+test('🔴 a target or hours that are not a single value are a 422, not a 500', function (array $body, string $field) {
+    bootShareApp($this);
+    [, $auth] = sharer($this, 'ana');
+
+    // An app turns «Array to string conversion» into an exception; this harness does not.
+    set_error_handler(fn (int $level, string $message) => throw new ErrorException($message, 0, $level), E_WARNING);
+    try {
+        [$status, $answer] = shareCall($this, 'POST', '/api/admin/help/share-links', $auth, $body);
+    } finally {
+        restore_error_handler();
+    }
+
+    expect($status)->toBe(422)->and(json_encode($answer))->toContain($field)
+        ->and(MkHelpShareLink::query()->count())->toBe(0);
+})->with([
+    'target as a list' => [['target' => ['slug:admin'], 'hours' => 24], 'target'],
+    'target as an object' => [['target' => ['a' => ['b']], 'hours' => 24], 'target'],
+    'hours as a list' => [['target' => 'manual:admin', 'hours' => [24]], 'hours'],
+]);
+
+test('🔴 revoking an id that is not a uuid is a 404 and never reaches the database', function (string $id) {
+    bootShareApp($this);
+    [, $auth] = sharer($this, 'ana');
+    $queries = 0;
+    DB::listen(function ($query) use (&$queries): void {
+        $queries += str_contains($query->sql, 'mk_help_share_links') ? 1 : 0;
+    });
+
+    [$status] = shareCall($this, 'DELETE', '/api/admin/help/share-links/'.$id, $auth);
+
+    expect($status)->toBe(404)->and($queries)->toBe(0);
+})->with(['x', '123456789012345678901234567890']);
+
 test('an expired link gives 410', function () {
     bootShareApp($this);
     [, $auth] = sharer($this, 'Ana');
