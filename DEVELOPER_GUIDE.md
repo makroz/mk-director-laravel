@@ -1722,7 +1722,7 @@ public function register(Request $request): JsonResponse
         'active' => ['required', 'boolean'],
         'registered_at' => ['required', 'date'],
         'metadata' => ['required', 'array'],
-        'password' => ['required', 'string', 'min:8'],
+        'password' => ['required', 'string', new \Mk\Director\Auth\Rules\NoNullCharacter, 'min:8', 'max:255'],
     ]);
     // ...
 }

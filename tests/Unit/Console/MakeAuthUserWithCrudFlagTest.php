@@ -207,7 +207,7 @@ test('StoreAdminRequest stub usa {{loginField}} placeholder (no hardcoded email)
     expect($stub)->toContain("'{{loginField}}' => {{loginFieldValidationRuleStore}}");
 
     // Password rule sigue pineado hardcoded.
-    expect($stub)->toContain("'password' => ['required', 'string', 'min:8', 'max:255']");
+    expect($stub)->toContain("'password' => ['required', 'string', new NoNullCharacter, 'min:8', 'max:255']");
 
     // Profile fields unique rules (R-PKG-014 BUG-09 prefijo `!`).
     expect($stub)->toContain('{{profileFieldsUniqueRules}}');

@@ -641,7 +641,7 @@ PHP,
         // y `loginField` (NOT NULL UNIQUE, usado para login). `name` siempre es
         // required porque viene del modelo base; `loginField` valida con la regla
         // correcta (`['required', 'email']` si es email, `['required', 'string']` si es ci/phone/etc.).
-        $passwordRuleForRegister = "        'password' => ['required', 'string', 'min:8', 'max:255'],\n";
+        $passwordRuleForRegister = "        'password' => ['required', 'string', new \\Mk\\Director\\Auth\\Rules\\NoNullCharacter, 'min:8', 'max:255'],\n";
         $rulesPhp = $this->mergeRulesPhp($profileRulesPhp, $passwordRuleForRegister);
         $rulesPhp = $this->mergeRulesPhp(
             $rulesPhp,
@@ -3170,8 +3170,8 @@ PHP;
      *           `['sometimes', 'required', 'string', 'max:255']` (update)
      *   - email: `['required', 'email', 'max:255', 'unique:...,email']` (store) /
      *            `['sometimes', 'required', 'email', 'max:255', Rule::unique(...)->ignore($id)]` (update)
-     *   - password: `['required', 'string', 'min:8', 'max:255']` (store) /
-     *               `['sometimes', 'nullable', 'string', 'min:8', 'max:255']` (update)
+     *   - password: `['required', 'string', new NoNullCharacter, 'min:8', 'max:255']` (store) /
+     *               `['sometimes', 'nullable', 'string', new NoNullCharacter, 'min:8', 'max:255']` (update)
      *   - photo: `['nullable', 'file', 'image', 'mimes:...', 'max:2048']` (store) /
      *           `['sometimes', 'nullable', 'file', 'image', 'mimes:...', 'max:2048']` (update)
      *
@@ -3698,7 +3698,7 @@ PHP;
         // Parsear el existing (formato: ['key' => ['rule1', 'rule2'], ...]).
         // Usamos eval() controlado porque la salida viene del propio builder
         // (no es user input). Esto es seguro en este contexto porque:
-        //   1. `$existing` viene de `phpArrayExport()` que solo emite arrays literales.
+        //   1. `$existing` viene de `phpArrayExport()`, que solo emite literales y `new \Regla`.
         //   2. `$additional` viene de la constante hardcoded.
         // Si en el futuro queremos ser más estrictos, podemos parsear manualmente.
         // Por ahora, regeneramos el array completo en formato multiline.
@@ -4722,7 +4722,7 @@ MD;
      * Output incluye validación, creación de user, login opcional para no requerir
      * /login post-register, y dispatch de VerifyEmail notification si aplica.
      *
-     * R-PKG-014 BUG-04: `$rulesPhp` YA incluye `password => ['required', 'string', 'min:8']`
+     * R-PKG-014 BUG-04: `$rulesPhp` YA incluye la regla de `password`
      * (agregado por el caller en `handle()`). El método solo usa lo que recibe.
      */
     protected function buildRegisterMethod(string $scope, string $scopeLower, string $loginField, string $rulesPhp, bool $verifyEmail): string
@@ -5165,13 +5165,15 @@ PHP,
      * Usado por `buildRegisterMethod` y `buildUpdateProfileMethod` para generar
      * las validation rules. Output: `['name' => ['required', 'string'], ...]`.
      *
-     * @param  array<string, array<int, string>>  $array
+     * Una regla que es un objeto (sin argumentos) sale como `new \Clase`.
+     *
+     * @param  array<string, array<int, string|object>>  $array
      */
     protected function phpArrayExport(array $array): string
     {
         $entries = [];
         foreach ($array as $key => $value) {
-            $entries[] = var_export($key, true).' => ['.implode(', ', array_map(static fn ($v) => var_export($v, true), $value)).']';
+            $entries[] = var_export($key, true).' => ['.implode(', ', array_map(static fn ($v) => is_object($v) ? 'new \\'.$v::class : var_export($v, true), $value)).']';
         }
 
         return '['.implode(', ', $entries).']';

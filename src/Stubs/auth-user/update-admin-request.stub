@@ -6,6 +6,7 @@ namespace App\Modules\{{ModuleName}}\Http\Requests;
 
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
+use Mk\Director\Auth\Rules\NoNullCharacter;
 
 /**
  * Validación para actualizar un {{ModuleName}} (partial update).
@@ -32,7 +33,7 @@ class Update{{ModuleName}}Request extends FormRequest
         return [
             'name' => ['sometimes', 'required', 'string', 'max:255'],
             '{{loginField}}' => ['sometimes', 'required', {{loginFieldValidationRuleUpdate}}, Rule::unique('{{moduleNamePluralLower}}', '{{loginField}}')->ignore($id)],
-            'password' => ['sometimes', 'nullable', 'string', 'min:8', 'max:255'],
+            'password' => ['sometimes', 'nullable', 'string', new NoNullCharacter, 'min:8', 'max:255'],
 {{fileFieldsValidationUpdate}}{{profileFieldsUniqueRulesUpdate}}{{statusRequestRuleUpdate}}        ];
     }
 }

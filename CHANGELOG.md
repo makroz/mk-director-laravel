@@ -42,7 +42,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   códigos por `window_seconds`, uno por minuto mientras el último sirve; uno gastado o bloqueado no espera. La cuenta va en la
   caché, como los `throttle:` de las rutas. Para el comportamiento anterior: `MK_AUTH_OTP_THROTTLE_MAX=1`.
 - **Elegir una contraseña con un carácter nulo daba `500`** y, con código, lo gastaba. Ahora es un `422` y el código sigue
-  sirviendo. Los formularios propios que guardan una contraseña (alta, CRUD) tienen que sumar la regla.
+  sirviendo. Lo que genera `mk:make:auth-user` (alta, CRUD y `register`) ya trae la regla. **Los módulos generados antes** y los
+  formularios propios que guardan una contraseña tienen que sumarla a mano: `new NoNullCharacter` después de `'string'`.
 - **Buscar con una lista en lugar de un texto (`?q[]=a` o `?search[]=a`) respondía `500`** en todo listado de `CRUDSmart`. Ahora la
   lista sale sin buscar, y ese valor no se guarda en el estado del listado.
 - **Un filtro mal escrito (`?filter[status][]=1`, un operador que no existe, o una lista como valor) respondía `500`** en todo
