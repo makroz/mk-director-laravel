@@ -4004,6 +4004,9 @@ Usa el parámetro `filter[columna][operador]=valor`.
 Un valor que la columna no admite (`filter[status]=abc` en una numérica, un uuid o una fecha mal escritos) es un **422** en
 `errors.filter`. Lo rechaza PostgreSQL; MySQL y SQLite comparan igual y responden la lista que salga.
 
+Un filtro mal escrito también es un **422** en `errors.filter`, en todos los motores: un operador que no existe
+(`filter[status][]=1`, `filter[age][gt3]=18`) o una lista como valor (`filter[status][in][]=1`; `in` va separado por comas).
+
 #### 🔴 `allowed_filters` es una WHITELIST, y lo que no declarás DESAPARECE
 
 ```php
@@ -4031,7 +4034,7 @@ El tercero es el que lo delata: un filtro que **no puede** matchear nada
 devuelve todo, con `success: true`. Si sólo mirás los dos primeros, "funciona".
 
 ⚠️ **Asimetría que confunde**: un **operador** desconocido
-(`filter[age][gt3]=18`) tira `InvalidArgumentException`; un **campo**
+(`filter[age][gt3]=18`) responde 422; un **campo**
 desconocido se evapora. Ver el operador fallar ruidosamente no te dice nada
 sobre el campo.
 
