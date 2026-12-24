@@ -15,6 +15,12 @@ use Illuminate\Contracts\Validation\ValidationRule;
  */
 class NoNullCharacter implements ValidationRule
 {
+    /**
+     * Laravel se saltea una regla común si `trim()` deja vacío el valor, y
+     * `trim()` también saca los nulos: `"\0"` llegaría a bcrypt.
+     */
+    public bool $implicit = true;
+
     public function validate(string $attribute, mixed $value, Closure $fail): void
     {
         if (is_string($value) && str_contains($value, "\0")) {
