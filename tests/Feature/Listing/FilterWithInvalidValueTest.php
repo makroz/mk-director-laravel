@@ -46,7 +46,9 @@ final class BadFilterController extends SmartController
 {
     protected array $mkConfig = [
         'model' => BadFilterItem::class,
-        'features' => ['authorize_with_policy' => false, 'allowed_filters' => ['status']],
+        'allowedIncludes' => ['owner'],
+        'allowedWithCount' => ['tags'],
+        'features' => ['authorize_with_policy' => false, 'allowed_filters' => ['status', 'name']],
     ];
 }
 
@@ -78,7 +80,7 @@ beforeEach(function () {
 
     Schema::create('bad_filter_items', function ($t) {
         $t->id();
-        $t->string('name');
+        $t->string('name')->nullable();
         $t->integer('status');
     });
     BadFilterItem::create(['name' => 'one', 'status' => 1]);
@@ -133,4 +135,52 @@ test('the operators still filter', function () {
     $body = badFilterList(['filter' => ['status' => ['in' => '2,3']]])->getData(true);
 
     expect(array_column($body['data'], 'name'))->toBe(['two']);
+});
+
+test('🔴 an operator without a value compares with an empty text, not a 500', function (string $operator, array $names) {
+    $body = badFilterList(['sort' => 'id', 'dir' => 'asc', 'filter' => ['name' => [$operator => null]]])->getData(true);
+
+    expect(array_column($body['data'], 'name'))->toBe($names);
+})->with([
+    ['gt', ['one', 'two']],
+    ['gte', ['one', 'two']],
+    ['lt', []],
+    ['lte', []],
+    ['in', []],
+    ['not_in', ['one', 'two']],
+    ['like', ['one', 'two']],
+]);
+
+test('`eq` and `neq` without a value still ask for the rows without or with one', function () {
+    BadFilterItem::create(['name' => null, 'status' => 3]);
+    $statuses = fn (string $operator): array => array_column(
+        badFilterList(['sort' => 'id', 'dir' => 'asc', 'filter' => ['name' => [$operator => null]]])->getData(true)['data'],
+        'status',
+    );
+
+    expect($statuses('eq'))->toBe([3])->and($statuses('neq'))->toBe([1, 2]);
+});
+
+test('🔴 a direction that is not a text sorts as without it, not a 500', function (array $query) {
+    $body = badFilterList($query)->getData(true);
+
+    expect(array_column($body['data'], 'name'))->toBe(['two', 'one']);
+})->with([
+    '`dir`' => [['sort' => 'name', 'dir' => ['asc']]],
+    '`orderBy`' => [['sort' => 'name', 'orderBy' => ['asc']]],
+    'kept in the saved state' => [['sort' => 'name', 'dir' => ['asc'], 'restore_state' => '1']],
+]);
+
+test('🔴 a list inside a list of names is left out, not a 500', function (array $query) {
+    expect(badFilterList($query)->getData(true)['data'])->toHaveCount(2);
+})->with([
+    '`sort`' => [['sort' => [['name']]]],
+    '`include`' => [['include' => [['owner']]]],
+    '`with_count`' => [['with_count' => [['tags']]]],
+    '`cols`' => [['cols' => [['name']]]],
+]);
+
+test('🔴 `cols[]=name` selects the column, not a 500', function () {
+    expect(badFilterList(['cols' => ['name'], 'sort' => 'name', 'dir' => 'asc'])->getData(true)['data'][0])
+        ->toBe(['name' => 'one', 'id' => 1]);
 });
