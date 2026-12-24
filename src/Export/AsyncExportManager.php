@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
+use Illuminate\Validation\ValidationException;
 use Mk\Director\Export\Contracts\CustomReportInterface;
 use Mk\Director\Models\MkReport;
 use Mk\Director\Tenancy\TenantContext;
@@ -110,6 +111,11 @@ final class AsyncExportManager
 
         $params = $this->paramsDelPedido($request);
         $format = $request->input('_export', 'pdf');
+
+        // `?_export[]=x` llega como lista: convertirla a texto era un 500.
+        if (! is_string($format)) {
+            throw ValidationException::withMessages(['_export' => ['El formato del reporte no es válido.']]);
+        }
 
         // El custom se pregunta PRIMERO: su clave es más específica que el
         // módulo, y un custom puede compartir nombre con el listado del que

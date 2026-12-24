@@ -12,6 +12,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > `canMk()`**, y no avisa. El cableado correcto (`path repository` con symlink)
 > está en `docs/guides/ARRANQUE.md` del monorepo.
 
+## [UNRELEASED] — Un dato no es una fórmula en los reportes
+
+### Security
+
+- **Un texto que empieza con `=` salía como fórmula en el XLSX y en el CSV**: un usuario podía ponerla como nombre y quedaba
+  viva en la planilla del administrador; una fórmula rota (`=((`) hacía fallar el XLSX entero. Ahora en el XLSX es texto, y
+  en el CSV todo texto que empieza con `=`, `+`, `-` o `@` lleva un apóstrofo adelante. Los números con signo y los
+  teléfonos (`-50.25`, `+591 70000000`) quedan igual.
+- **Un dato con `\"` cerraba su celda en el CSV** y lo que seguía pasaba a ser otra. `CsvGenerator` ya no usa carácter de escape.
+
+### Fixed
+
+- `?_export[]=x` contesta `422` y un id de reporte que no es un uuid, `404`. Los dos eran un `500`.
+
 ## [UNRELEASED] — `mk:module --with-rbac`: el alta y la edición de usuarios validan
 
 ### Security
