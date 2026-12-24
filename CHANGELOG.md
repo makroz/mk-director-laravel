@@ -31,6 +31,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   caché, como los `throttle:` de las rutas. Para el comportamiento anterior: `MK_AUTH_OTP_THROTTLE_MAX=1`.
 - **Elegir una contraseña con un carácter nulo daba `500`** y, con código, lo gastaba. Ahora es un `422` y el código sigue
   sirviendo. Los formularios propios que guardan una contraseña (alta, CRUD) tienen que sumar la regla.
+- **Buscar con una lista en lugar de un texto (`?q[]=a` o `?search[]=a`) respondía `500`** en todo listado de `CRUDSmart`. Ahora la
+  lista sale sin buscar, y ese valor no se guarda en el estado del listado.
 
 ## [UNRELEASED] — Un reset tampoco deja un vínculo con Google o Apple
 
