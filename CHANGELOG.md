@@ -12,6 +12,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > `canMk()`**, y no avisa. El cableado correcto (`path repository` con symlink)
 > está en `docs/guides/ARRANQUE.md` del monorepo.
 
+## [UNRELEASED] — Un reset tampoco deja cambiar el segundo factor
+
+### Security
+
+- **Una sesión que un reset de contraseña cerraba en el medio todavía podía regenerar los códigos de recuperación, empezar un
+  enrolamiento o apagar el segundo factor.** Ahora las tres rutas vuelven a mirar la sesión y la contraseña con la fila del
+  usuario tomada. Regenerar y apagar contestan el mismo `422` que un código equivocado; `two-factor/enable`, `401`.
+- **`two-factor/enable` pisaba el enrolamiento que otro pedido confirmaba en ese momento**, y dejaba la cuenta sin segundo
+  factor. Ahora contesta `422 ERR_2FA_ALREADY_ENABLED`.
+
 ## [UNRELEASED] — Pedir otro código, contraseñas con un nulo y refresh a la vez
 
 ### Security
