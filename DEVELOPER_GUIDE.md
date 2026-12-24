@@ -4001,6 +4001,9 @@ Usa el parámetro `filter[columna][operador]=valor`.
   - `lt` / `lte`: Less than
   - `in`: Lista de valores (ej: `filter[category_id][in]=1,2,3`)
 
+Un valor que la columna no admite (`filter[status]=abc` en una numérica, un uuid o una fecha mal escritos) es un **422** en
+`errors.filter`. Lo rechaza PostgreSQL; MySQL y SQLite comparan igual y responden la lista que salga.
+
 #### 🔴 `allowed_filters` es una WHITELIST, y lo que no declarás DESAPARECE
 
 ```php
