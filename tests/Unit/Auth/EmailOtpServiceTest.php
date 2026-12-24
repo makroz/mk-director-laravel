@@ -4,11 +4,14 @@ declare(strict_types=1);
 
 namespace Mk\Director\Tests\Unit\Auth;
 
+use Illuminate\Cache\ArrayStore;
+use Illuminate\Cache\Repository as CacheRepository;
 use Illuminate\Config\Repository as ConfigRepository;
 use Illuminate\Container\Container;
 use Illuminate\Database\Capsule\Manager as Capsule;
 use Illuminate\Events\Dispatcher;
 use Illuminate\Hashing\HashManager;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Facade;
 use Illuminate\Support\Facades\Hash;
@@ -29,6 +32,8 @@ use Mk\Director\Tests\MkLaravelTestCase;
  * real DB rows, not mocks — this is security-critical code.
  */
 uses(MkLaravelTestCase::class);
+
+afterEach(fn () => Carbon::setTestNow());
 
 function bootEmailOtpServiceContainer(array $otpConfig = []): Capsule
 {
@@ -65,6 +70,7 @@ function bootEmailOtpServiceContainer(array $otpConfig = []): Capsule
     ]));
 
     $container->singleton('hash', fn ($app) => new HashManager($app));
+    $container->instance('cache', new CacheRepository(new ArrayStore));
 
     Facade::setFacadeApplication($container);
 
@@ -278,6 +284,67 @@ it('isRequestThrottled() allows a new request once the throttle window has elaps
     DB::table('verification_codes')->update(['created_at' => now()->subMinutes(20)]);
 
     expect($service->isRequestThrottled('member', 'password_change', 'jane@example.com'))->toBeFalse();
+});
+
+it('🔴 isRequestThrottled() lets a lost mail be asked for again after a minute, up to throttle.max per window', function () {
+    bootEmailOtpServiceContainer(['throttle' => ['max' => 3, 'window_seconds' => 600]]);
+    $service = new EmailOtpService;
+    Carbon::setTestNow('2026-01-01 10:00:00');
+    $ask = function (string $scope = 'member', string $who = 'u1') use ($service): bool {
+        $sent = ! $service->isRequestThrottled($scope, 'password_reset', $who);
+        $sent && $service->issue($scope, 'password_reset', $who);
+
+        return $sent;
+    };
+    $after = function (int $seconds) use ($ask): bool {
+        Carbon::setTestNow(now()->addSeconds($seconds));
+
+        return $ask();
+    };
+
+    expect($ask())->toBeTrue()
+        ->and($after(59))->toBeFalse()
+        ->and($after(2))->toBeTrue()
+        ->and($after(61))->toBeTrue()
+        ->and($after(61))->toBeFalse()
+        ->and($ask('member', 'u2'))->toBeTrue()
+        ->and($ask('admin'))->toBeTrue()
+        ->and($after(600))->toBeTrue();
+});
+
+it('🔴 isRequestThrottled() does not make a spent code wait, but still caps the codes per window', function (bool $locked) {
+    bootEmailOtpServiceContainer(['max_attempts' => 2, 'throttle' => ['max' => 3, 'window_seconds' => 600]]);
+    $service = new EmailOtpService;
+
+    foreach ([1, 2, 3] as $ignored) {
+        expect($service->isRequestThrottled('member', 'password_reset', 'u1'))->toBeFalse();
+        $code = $service->issue('member', 'password_reset', 'u1')->plainCode;
+        $wrong = $code === '000000' ? '111111' : '000000';
+        foreach ($locked ? [$wrong, $wrong] : [$code] as $try) {
+            $service->verify('member', 'password_reset', 'u1', $try);
+        }
+    }
+
+    expect($service->isRequestThrottled('member', 'password_reset', 'u1'))->toBeTrue();
+})->with(['locked' => true, 'used' => false]);
+
+it('🔴 requests that arrive together, before any code is issued, still get throttle.max codes', function () {
+    bootEmailOtpServiceContainer(['throttle' => ['max' => 3, 'window_seconds' => 600]]);
+    $service = new EmailOtpService;
+
+    $answers = array_map(fn () => $service->isRequestThrottled('member', 'password_reset', 'u1'), range(1, 6));
+
+    expect($answers)->toBe([false, false, false, true, true, true]);
+});
+
+it('isRequestThrottled() with a window of 0 does not limit', function () {
+    bootEmailOtpServiceContainer(['throttle' => ['max' => 1, 'window_seconds' => 0]]);
+    $service = new EmailOtpService;
+
+    foreach ([1, 2, 3] as $ignored) {
+        expect($service->isRequestThrottled('member', 'password_reset', 'u1'))->toBeFalse();
+        $service->issue('member', 'password_reset', 'u1');
+    }
 });
 
 // ── prune() ──────────────────────────────────────────────────────────────

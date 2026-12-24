@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Mk\Director\Auth\Services;
 
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
@@ -29,6 +30,9 @@ use Illuminate\Support\Str;
  */
 class EmailOtpService
 {
+    /** Lo que espera el pedido de otro código mientras el último todavía sirve. */
+    private const RESEND_SECONDS = 60;
+
     public function __construct(
         private readonly string $table = 'verification_codes',
     ) {}
@@ -223,20 +227,28 @@ class EmailOtpService
     }
 
     /**
-     * Request-side throttle guard: has this identifier requested a code
-     * too recently for the same `purpose`?
+     * Request-side throttle guard: must this identifier wait before asking for
+     * another code of the same `purpose`? Defense-in-depth over the route-level
+     * `throttle:` middleware (ADR-2).
      *
-     * Defense-in-depth over the route-level `throttle:` middleware
-     * (ADR-2). `issue()` replaces the live row on every call (single row
-     * per tuple, ADR-1), so this reads as "was the last issued code
-     * created within the throttle window" — effectively a max-1-per-window
-     * guard given the storage shape. `throttle.max` is read for forward
-     * compatibility with a future multi-request counter store; the current
-     * single-row-per-tuple table only supports the window check.
+     *   1. One code per minute (or per window, when it is shorter), so a double
+     *      tap does not mail two. A code already used or locked does not wait:
+     *      it serves for nothing.
+     *   2. `throttle.max` codes per `throttle.window_seconds`. Each code brings
+     *      its own attempts, so this is what bounds guessing. Each code takes a
+     *      slot in the cache, and gets it back when the window has passed.
+     *
+     * 🔴 `false` TAKES one of the window's codes: call it once, right before
+     * `issue()`. The slots are taken with `Cache::add()`, which is atomic:
+     * `RateLimiter::hit()` resets its own count when several requests open the
+     * window at once (measured on PostgreSQL: up to 5 codes instead of 3).
      */
     public function isRequestThrottled(string $scope, string $purpose, string $identifier): bool
     {
-        $windowSeconds = $this->configInt('mk_director.auth.otp.throttle.window_seconds', 600);
+        $window = $this->configInt('mk_director.auth.otp.throttle.window_seconds', 600);
+        if ($window <= 0) {
+            return false;
+        }
 
         $row = DB::table($this->table)
             ->where('auth_scope', $scope)
@@ -245,13 +257,22 @@ class EmailOtpService
             ->orderByDesc('created_at')
             ->first();
 
-        if (! $row || ! $row->created_at) {
-            return false;
+        $stillWorks = $row && $row->created_at
+            && $row->consumed_at === null
+            && (int) $row->attempts < (int) $row->max_attempts;
+
+        if ($stillWorks && now()->lessThan(Carbon::parse($row->created_at)->addSeconds(min(self::RESEND_SECONDS, $window)))) {
+            return true;
         }
 
-        return now()->lessThan(
-            Carbon::parse($row->created_at)->addSeconds($windowSeconds),
-        );
+        $max = max(1, $this->configInt('mk_director.auth.otp.throttle.max', 3));
+        for ($slot = 0; $slot < $max; $slot++) {
+            if (Cache::add("mk-otp|{$scope}|{$purpose}|{$identifier}|{$slot}", 1, $window)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**

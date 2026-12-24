@@ -2651,7 +2651,7 @@ En éxito, el confirm corre dentro de `DB::transaction`: `setAuthPassword()` (ve
 |---|---|---|
 | `issue` | `issue(string $scope, string $purpose, string $identifier): OtpIssueResult` | Emite un PIN nuevo → `{plainCode, expiresAt}`. Hashea el PIN con `Hash::make`; **el plaintext NUNCA se persiste ni se loguea** (la DB guarda solo `code_hash`, bcrypt). |
 | `verify` | `verify($scope, $purpose, $identifier, $code): OtpVerifyResult` | Enum `Confirmed \| Invalid \| Expired \| Locked \| NotFound`. **Fuente única** del verdict — el controller solo mapea a HTTP. |
-| `isRequestThrottled` | `isRequestThrottled($scope, $purpose, $identifier): bool` | Guard del lado request, keyeado por `(auth_scope, purpose, identifier)`. Sobrevive entre IPs/sesiones para la misma cuenta — **defense-in-depth POR ENCIMA** del throttle de ruta (que es por IP/sesión). |
+| `isRequestThrottled` | `isRequestThrottled($scope, $purpose, $identifier): bool` | Guard del lado request, keyeado por `(auth_scope, purpose, identifier)`. Hasta `otp.throttle.max` códigos por `window_seconds` (contados en la caché) y uno por minuto mientras el último sirve; uno gastado o bloqueado no espera. 🔴 Un `false` ya cuenta ese código: se llama una sola vez, justo antes de `issue()`. Sobrevive entre IPs/sesiones para la misma cuenta — **defense-in-depth POR ENCIMA** del throttle de ruta (que es por IP/sesión). |
 | `prune` | `prune()` | Housekeeping (limpieza de códigos vencidos/consumidos). |
 
 #### 3.18.3 Store: tabla genérica `verification_codes`
@@ -2697,7 +2697,7 @@ Todo env-overridable:
 | `otp.length` | `6` (rango `4..6`) | `MK_AUTH_OTP_LENGTH` |
 | `otp.ttl_seconds` | `600` (~10 min) | `MK_AUTH_OTP_TTL_SECONDS` |
 | `otp.max_attempts` | `5` | `MK_AUTH_OTP_MAX_ATTEMPTS` |
-| `otp.throttle.max` | `3` | `MK_AUTH_OTP_THROTTLE_MAX` |
+| `otp.throttle.max` (códigos por ventana) | `3` | `MK_AUTH_OTP_THROTTLE_MAX` |
 | `otp.throttle.window_seconds` | `600` | `MK_AUTH_OTP_THROTTLE_WINDOW` |
 | `password_change.revoke_other_sessions` | `true` | — |
 
@@ -3807,8 +3807,7 @@ Security BCP) es revocar la sesión entera cuando vuelve un refresh ya usado.
 
 ⚠️ **Dos refresh simultáneos con el mismo token**: el segundo encuentra la
 lápida y cierra la sesión. Los `MkAuthProvider` de web y mobile ya serializan el
-refresh dentro de una pestaña/app; dos pestañas del navegador refrescando a la
-vez no. Las lápidas se acumulan hasta su vencimiento: `sanctum:prune-expired`
+refresh, el de web también entre pestañas (Web Locks). Las lápidas se acumulan hasta su vencimiento: `sanctum:prune-expired`
 las limpia como a cualquier token vencido.
 
 #### 3.23.4 Cambiar la clave ya no desloguea a quien la cambia
