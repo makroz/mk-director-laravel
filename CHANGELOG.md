@@ -12,6 +12,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > `canMk()`**, y no avisa. El cableado correcto (`path repository` con symlink)
 > está en `docs/guides/ARRANQUE.md` del monorepo.
 
+## [UNRELEASED] — Un reset tampoco deja cambiar el segundo factor
+
+### Security
+
+- **Una sesión que un reset de contraseña cerraba en el medio todavía podía regenerar los códigos de recuperación, empezar un
+  enrolamiento o apagar el segundo factor.** Ahora las tres rutas vuelven a mirar la sesión y la contraseña con la fila del
+  usuario tomada. Regenerar y apagar contestan el mismo `422` que un código equivocado; `two-factor/enable`, `401`.
+- **`two-factor/enable` pisaba el enrolamiento que otro pedido confirmaba en ese momento**, y dejaba la cuenta sin segundo
+  factor. Ahora contesta `422 ERR_2FA_ALREADY_ENABLED`.
+
 ## [UNRELEASED] — Pedir otro código, contraseñas con un nulo y refresh a la vez
 
 ### Security
@@ -25,6 +35,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Compartir un manual con `target` como lista (`["slug:admin"]`), o revocar un enlace con un id que no es un uuid, respondía
+  `500`.** Ahora es un `422` en `errors.target` y un `404`.
 - **Pedir otro código no mandaba nada durante 10 minutos**, aunque el anterior estuviera gastado o el correo se hubiera
   perdido, y recuperar la contraseña decía igual que lo enviaba. `otp.throttle.max` (3) no se usaba. Ahora son hasta `max`
   códigos por `window_seconds`, uno por minuto mientras el último sirve; uno gastado o bloqueado no espera. La cuenta va en la
@@ -32,6 +44,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Elegir una contraseña con un carácter nulo daba `500`** y, con código, lo gastaba. Ahora es un `422` y el código sigue
   sirviendo. Lo que genera `mk:make:auth-user` (alta, CRUD y `register`) ya trae la regla. **Los módulos generados antes** y los
   formularios propios que guardan una contraseña tienen que sumarla a mano: `new NoNullCharacter` después de `'string'`.
+- **Buscar con una lista en lugar de un texto (`?q[]=a` o `?search[]=a`) respondía `500`** en todo listado de `CRUDSmart`. Ahora la
+  lista sale sin buscar, y ese valor no se guarda en el estado del listado.
+- **Un filtro mal escrito (`?filter[status][]=1`, un operador que no existe, o una lista como valor) respondía `500`** en todo
+  listado de `CRUDSmart`. Ahora es un `422` en `errors.filter`. `ListManager` tira `InvalidFilterException`, que sigue siendo
+  una `InvalidArgumentException`.
 
 ## [UNRELEASED] — Un reset tampoco deja un vínculo con Google o Apple
 

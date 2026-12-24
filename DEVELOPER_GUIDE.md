@@ -3201,6 +3201,10 @@ sirviendo toda su ventana. Y decide con la fila del usuario **bloqueada**
 (`withLockedUser()`), no con lo que el request leyó al entrar: dos POST simultáneos
 veían los dos el código sin gastar. Los de recuperación, igual.
 
+**Un reset en el medio.** `withLockedUser()` no corre el paso si, desde que llegó el pedido, cambió la contraseña o se cerró su
+sesión. Así, una sesión que un reset cerró no empieza un enrolamiento (`401`), ni regenera los códigos de recuperación, ni
+apaga el segundo factor (el mismo `422` que un código equivocado).
+
 **Códigos de recuperación**: ocho, de 10 caracteres hexa (40 bits), guardados con
 SHA-256 y **no** con bcrypt. No son contraseñas elegidas por una persona: no hay
 diccionario contra el que un hash lento proteja, y con bcrypt cada intento
@@ -4004,6 +4008,9 @@ Usa el parámetro `filter[columna][operador]=valor`.
 Un valor que la columna no admite (`filter[status]=abc` en una numérica, un uuid o una fecha mal escritos) es un **422** en
 `errors.filter`. Lo rechaza PostgreSQL; MySQL y SQLite comparan igual y responden la lista que salga.
 
+Un filtro mal escrito también es un **422** en `errors.filter`, en todos los motores: un operador que no existe
+(`filter[status][]=1`, `filter[age][gt3]=18`) o una lista como valor (`filter[status][in][]=1`; `in` va separado por comas).
+
 #### 🔴 `allowed_filters` es una WHITELIST, y lo que no declarás DESAPARECE
 
 ```php
@@ -4031,7 +4038,7 @@ El tercero es el que lo delata: un filtro que **no puede** matchear nada
 devuelve todo, con `success: true`. Si sólo mirás los dos primeros, "funciona".
 
 ⚠️ **Asimetría que confunde**: un **operador** desconocido
-(`filter[age][gt3]=18`) tira `InvalidArgumentException`; un **campo**
+(`filter[age][gt3]=18`) responde 422; un **campo**
 desconocido se evapora. Ver el operador fallar ruidosamente no te dice nada
 sobre el campo.
 

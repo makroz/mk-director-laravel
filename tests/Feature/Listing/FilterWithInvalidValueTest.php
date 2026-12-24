@@ -114,3 +114,23 @@ test('a valid filter still filters', function () {
 
     expect(array_column($body['data'], 'name'))->toBe(['two']);
 });
+
+test('🔴 a filter that is not well written is a 422, not a 500', function (array $filter) {
+    try {
+        badFilterList(['filter' => $filter]);
+        $this->fail('expected a ValidationException');
+    } catch (ValidationException $e) {
+        expect($e->status)->toBe(422)->and($e->errors())->toBe(['filter' => ['El filtro no está bien escrito.']]);
+    }
+})->with([
+    'a list without operator' => [['status' => ['1']]],
+    'an unknown operator' => [['status' => ['gt3' => '1']]],
+    'a list as the value of `in`' => [['status' => ['in' => ['1', '2']]]],
+    'a list as the value of `eq`' => [['status' => ['eq' => ['1']]]],
+]);
+
+test('the operators still filter', function () {
+    $body = badFilterList(['filter' => ['status' => ['in' => '2,3']]])->getData(true);
+
+    expect(array_column($body['data'], 'name'))->toBe(['two']);
+});

@@ -31,6 +31,7 @@ use Mk\Director\Export\AsyncExportManager;
 use Mk\Director\Export\Concerns\ExportaListados;
 use Mk\Director\Export\ExportTooLargeException;
 use Mk\Director\Managers\CacheManager;
+use Mk\Director\Managers\InvalidFilterException;
 use Mk\Director\Managers\ListManager;
 use Mk\Director\Managers\PluginManager;
 use Mk\Director\Tenancy\TenantContext;
@@ -733,7 +734,12 @@ trait CRUDSmart
         $allowedIncludes = $this->getAllowedIncludes();
         $allowedWithCount = $this->getAllowedWithCount();
         $listFeatures = $this->getListFeatures();
-        $query = ListManager::apply($request, $model, $searchable, $allowedIncludes, $allowedWithCount, $listFeatures);
+        try {
+            $query = ListManager::apply($request, $model, $searchable, $allowedIncludes, $allowedWithCount, $listFeatures);
+        } catch (InvalidFilterException) {
+            // `?filter[status][]=1`, an unknown operator: the client's mistake, not a 500.
+            throw ValidationException::withMessages(['filter' => 'El filtro no está bien escrito.']);
+        }
 
         // Apply service hook beforeSearch
         if ($service && method_exists($service, 'beforeSearch')) {

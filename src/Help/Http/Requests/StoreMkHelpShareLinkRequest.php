@@ -36,9 +36,14 @@ final class StoreMkHelpShareLinkRequest extends FormRequest
 
     private function targetInScope(string $attribute, mixed $value, Closure $fail): void
     {
+        // `string` already refused it; every rule of the field runs.
+        if (! is_string($value)) {
+            return;
+        }
+
         $scope = (string) $this->route()?->getAction('mk_help_scope');
         $audiences = array_values((array) config("mk_director.help.routes.scopes.{$scope}.audiences", []));
-        [$kind, $name] = array_pad(explode(':', (string) $value, 2), 2, '');
+        [$kind, $name] = array_pad(explode(':', $value, 2), 2, '');
 
         $ok = match ($kind) {
             'slug' => $name !== '' && app(MkHelpCatalog::class)->article($name, $audiences) !== null,
