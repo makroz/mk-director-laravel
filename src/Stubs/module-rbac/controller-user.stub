@@ -6,6 +6,8 @@ namespace App\Modules\{{ModuleName}}\Controllers;
 
 use App\Modules\{{ModuleName}}\Models\Role;
 use App\Modules\{{ModuleName}}\Models\{{ModuleName}};
+use App\Modules\{{ModuleName}}\Requests\Store{{ModuleName}}Request;
+use App\Modules\{{ModuleName}}\Requests\Update{{ModuleName}}Request;
 use App\Modules\{{ModuleName}}\Services\RbacService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -42,6 +44,8 @@ class {{ModuleName}}Controller extends SmartController
         // SIN `service`, a propósito: `RbacService` no es un
         // `MkModuleServiceInterface` (no tiene hooks del CRUD) y declararlo
         // daba 500 en los cinco endpoints. Se inyecta donde se usa.
+        'store_request'   => Store{{ModuleName}}Request::class,
+        'update_request'  => Update{{ModuleName}}Request::class,
         'searchable'      => ['name', 'email'],
         'with'            => ['roles'],
         'allowedIncludes' => ['roles', 'roles.abilities'],

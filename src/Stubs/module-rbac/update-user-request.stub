@@ -1,0 +1,35 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\{{ModuleName}}\Requests;
+
+use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
+use Mk\Director\Auth\Rules\NoNullCharacter;
+
+/**
+ * Validación para editar un {{ModuleName}}: sólo se mira lo que viene.
+ *
+ * Generado por `php artisan mk:module {{ModuleName}} --with-rbac`. Para no
+ * cambiar la contraseña, no la mandes: `null` o vacía es un 422.
+ */
+class Update{{ModuleName}}Request extends FormRequest
+{
+    public function authorize(): bool
+    {
+        return true; // La Policy del modelo ya corrió en el controller.
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function rules(): array
+    {
+        return [
+            'name' => ['sometimes', 'required', 'string', 'max:255'],
+            'email' => ['sometimes', 'required', 'string', 'email', 'max:255', Rule::unique('{{moduleNameLower}}_users', 'email')->ignore($this->route('id'))],
+            'password' => ['sometimes', 'required', 'string', new NoNullCharacter, 'min:8', 'max:255'],
+        ];
+    }
+}

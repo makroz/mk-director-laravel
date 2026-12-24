@@ -306,12 +306,13 @@ defecto**: ahí lo buscan las Policies y `ModuleRbacGrantGuard` (ej:
 `auth:admin`, que llama `shouldUse('admin')`, con un guard cuyo provider sea el
 modelo del módulo). Sin actor, la Policy deniega todo.
 
-Genera **20 archivos** en `app/Modules/Admin/`:
+Genera **22 archivos** en `app/Modules/Admin/`:
 
 | Carpeta | Archivos | Propósito |
 |---|---|---|
 | `Models/` | `Admin.php`, `Role.php`, `Ability.php` | Eloquent models del scope RBAC |
 | `Http/Controllers/` | `AdminController.php`, `RoleController.php`, `AbilityController.php` | CRUD + acciones custom (`assignRole`, `syncAbilities`) |
+| `Requests/` | `StoreAdminRequest.php`, `UpdateAdminRequest.php` | Validación del alta y la edición del usuario |
 | `Policies/` | `AdminPolicy.php`, `RolePolicy.php`, `AbilityPolicy.php` | Default-deny + `before()` super-admin bypass |
 | `Services/` | `RbacService.php` | Helper: `assignRole`, `syncAbilities`, `userHasAbility` |
 | `Database/Migrations/` | 5 archivos con timestamps secuenciales | 3 entity tables + 2 pivots con FK + `cascadeOnDelete` |
@@ -338,6 +339,9 @@ Genera **20 archivos** en `app/Modules/Admin/`:
 - **El CRUD pasa por la Policy**: los tres controllers prenden
   `'authorize_with_policy' => true` y NO declaran `service` (`RbacService` no
   es un `MkModuleServiceInterface`; declararlo daba 500 en los 15 endpoints).
+- **Validación del usuario**: `name`, `email` (único en `admin_users`) y `password` (8 a 255, sin carácter nulo) dan `422` en
+  el campo. Al editar sólo se mira lo que viene; para no cambiar la contraseña, no la mandes (`null` es un `422`). Si agregás
+  una columna, sumá su regla en los dos Requests.
 - **Escalada**: `assignRole`, `revokeRole`, `syncAbilities` y el
   `update`/`destroy` de usuarios y roles pasan por
   `Mk\Director\Auth\Access\ModuleRbacGrantGuard` (403, mismos códigos que
@@ -369,7 +373,7 @@ $ php artisan mk:module Admin --with-rbac --middleware=api,auth:admin
    ✅ Models/Role.php
    ✅ Models/Ability.php
    ✅ Http/Controllers/AdminController.php
-   ... (16 archivos más)
+   ... (18 archivos más)
    ✅ Database/Migrations/2026_06_24_153022_create_admin_users_table.php
    ... (4 migrations más)
  - Auto-registrado en bootstrap/providers.php
@@ -377,6 +381,7 @@ $ php artisan mk:module Admin --with-rbac --middleware=api,auth:admin
 ✅ Módulo Admin con RBAC triad generado:
    • 3 Models    (User, Role, Ability) — tablas `admin_users`, `admin_roles`, `admin_abilities`
    • 3 Controllers (CRUD + assignRole/revokeRole/syncAbilities)
+   • 2 Requests  (alta y edición del user)
    • 3 Policies  (AdminPolicy, RolePolicy, AbilityPolicy) — default-deny + super-admin bypass
    • 1 Service   (RbacService — singleton)
    • 5 Migrations con FK constraints
@@ -424,7 +429,7 @@ análisis completo.
 - **Por el Kernel, con efecto en la base**: `tests/Feature/MkModuleRbac{Crud,Escalation,TenantIsolation,MiddlewareOption}Test.php`
   (generan el módulo con `handle()` entero y lo levantan con `BootsGeneratedRbacModule`).
 - **Tests**: 15 Pest tests en `tests/Feature/MkModuleWithRbacTest.php`
-  (157 assertions). Cubren: scaffolding genera 20 archivos, FK
+  (157 assertions). Cubren: scaffolding genera 22 archivos, FK
   constraints con `cascadeOnDelete` en pivots, `Gate::policy` auto-bind,
   15 abilities via `discoverAbilities()`, default-deny via
   `hasAbility()` en CRUD, `before()` super-admin bypass, User

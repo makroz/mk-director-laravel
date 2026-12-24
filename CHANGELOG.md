@@ -12,6 +12,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > `canMk()`**, y no avisa. El cableado correcto (`path repository` con symlink)
 > está en `docs/guides/ARRANQUE.md` del monorepo.
 
+## [UNRELEASED] — `mk:module --with-rbac`: el alta y la edición de usuarios validan
+
+### Security
+
+- **El módulo generado guardaba cualquier contraseña**, también de una letra. Ahora pide de 8 a 255 caracteres, al crear y al
+  editar.
+
+### Fixed
+
+- **Un campo obligatorio que faltaba, un email repetido o una contraseña con un carácter nulo daban `500`**. Ahora son un `422`
+  en el campo. Salen dos archivos más: `Requests/Store{Name}Request.php` y `Requests/Update{Name}Request.php`.
+- **Los módulos generados antes no cambian solos**: copiá los dos Requests y declaralos en el `$mkConfig` del controlador de
+  usuarios (`store_request` y `update_request`).
+
 ## [UNRELEASED] — Pedir otro código, contraseñas con un nulo y refresh a la vez
 
 ### Security
