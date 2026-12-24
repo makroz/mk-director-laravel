@@ -33,6 +33,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   sirviendo. Los formularios propios que guardan una contraseña (alta, CRUD) tienen que sumar la regla.
 - **Buscar con una lista en lugar de un texto (`?q[]=a` o `?search[]=a`) respondía `500`** en todo listado de `CRUDSmart`. Ahora la
   lista sale sin buscar, y ese valor no se guarda en el estado del listado.
+- **Un filtro mal escrito (`?filter[status][]=1`, un operador que no existe, o una lista como valor) respondía `500`** en todo
+  listado de `CRUDSmart`. Ahora es un `422` en `errors.filter`. `ListManager` tira `InvalidFilterException`, que sigue siendo
+  una `InvalidArgumentException`.
 
 ## [UNRELEASED] — Un reset tampoco deja un vínculo con Google o Apple
 
