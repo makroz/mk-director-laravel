@@ -359,7 +359,7 @@ class ListManager
         // 1. Search
         if ($request->has('q') || $request->has('search')) {
             $q = $request->query('q', $request->query('search'));
-            if ($q !== '' && $q !== null) {
+            if (is_string($q) && $q !== '') {
                 $applied['q'] = $q;
             }
         } elseif ($restaurar && isset($saved['q'])) {
@@ -827,7 +827,8 @@ class ListManager
     {
         $search = $request->query('q', $request->query('search'));
 
-        if (empty($search) || empty($searchable)) {
+        // `?q[]=a` is an array: not a text to search, so the list is not filtered.
+        if (! is_string($search) || empty($search) || empty($searchable)) {
             return $query;
         }
 
