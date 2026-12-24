@@ -86,6 +86,11 @@ final class MkHelpShareLinks
      */
     public function revoke(Model $creator, string $id): bool
     {
+        // PostgreSQL refuses a key that is not a uuid with an error: that link does not exist.
+        if (! Str::isUuid($id)) {
+            return false;
+        }
+
         $link = MkHelpShareLink::query()->createdBy($creator)->whereKey($id)->first();
 
         if ($link === null) {
