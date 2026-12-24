@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\{{ModuleName}}\Http\Requests;
 
 use Illuminate\Foundation\Http\FormRequest;
+use Mk\Director\Auth\Rules\NoNullCharacter;
 
 /**
  * Validación para crear un {{ModuleName}}.
@@ -31,7 +32,7 @@ class Store{{ModuleName}}Request extends FormRequest
         return [
             'name' => ['required', 'string', 'max:255'],
             '{{loginField}}' => {{loginFieldValidationRuleStore}},
-            'password' => ['required', 'string', 'min:8', 'max:255'],
+            'password' => ['required', 'string', new NoNullCharacter, 'min:8', 'max:255'],
 {{fileFieldsValidationStore}}{{profileFieldsUniqueRules}}{{statusRequestRuleStore}}        ];
     }
 }

@@ -30,7 +30,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   códigos por `window_seconds`, uno por minuto mientras el último sirve; uno gastado o bloqueado no espera. La cuenta va en la
   caché, como los `throttle:` de las rutas. Para el comportamiento anterior: `MK_AUTH_OTP_THROTTLE_MAX=1`.
 - **Elegir una contraseña con un carácter nulo daba `500`** y, con código, lo gastaba. Ahora es un `422` y el código sigue
-  sirviendo. Los formularios propios que guardan una contraseña (alta, CRUD) tienen que sumar la regla.
+  sirviendo. Lo que genera `mk:make:auth-user` (alta, CRUD y `register`) ya trae la regla. **Los módulos generados antes** y los
+  formularios propios que guardan una contraseña tienen que sumarla a mano: `new NoNullCharacter` después de `'string'`.
 
 ## [UNRELEASED] — Un reset tampoco deja un vínculo con Google o Apple
 

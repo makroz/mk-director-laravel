@@ -93,6 +93,31 @@ test('el register generado CREA el usuario (201), no revienta resolviendo el mod
 
     expect($response->getStatusCode())->toBe(201, (string) $response->getContent());
     expect(DB::table('registrantes')->where('email', 'ana@example.com')->value('auth_scope'))->toBe('registrante');
+
+    // Con un carácter nulo bcrypt da un 500: tiene que ser un 422 en el campo, sin crear a nadie.
+    $response = $this->httpKernel->handle(Request::create('/api/registrante/auth/register', 'POST', [
+        'name' => 'Eva',
+        'email' => 'eva@example.com',
+        'password' => "secreto123\0x",
+    ], server: ['HTTP_ACCEPT' => 'application/json']));
+
+    expect($response->getStatusCode())->toBe(422, (string) $response->getContent());
+    expect((string) $response->getContent())->toContain('"password"');
+    expect(DB::table('registrantes')->where('email', 'eva@example.com')->exists())->toBeFalse();
+});
+
+test('el alta y la edición generadas del CRUD rechazan una contraseña con un carácter nulo', function () {
+    [$exit, $output, $base] = $this->runScaffolderInTempDir(['scope' => 'Cajero']);
+    expect($exit)->toBe(0, $output);
+
+    foreach (['StoreCajeroRequest', 'UpdateCajeroRequest'] as $name) {
+        require $base."/app/Modules/Cajero/Http/Requests/{$name}.php";
+        $class = "App\\Modules\\Cajero\\Http\\Requests\\{$name}";
+        $rules = ['password' => (new $class)->rules()['password']];
+
+        expect(validator(['password' => 'secreto123'], $rules)->passes())->toBeTrue($name);
+        expect(validator(['password' => "secreto123\0x"], $rules)->errors()->keys())->toBe(['password'], $name);
+    }
 });
 
 test('DEFAULT: sin --with-register NO hay alta pública — ni ruta ni método, tampoco con --no-crud', function () {

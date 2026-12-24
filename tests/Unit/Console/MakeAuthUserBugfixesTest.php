@@ -149,7 +149,7 @@ test('BUG-04 fix: rulesPhp del register() incluye password => required', functio
     $command = commandSource014();
 
     // mergeRulesPhp() agrega password a las rules.
-    expect($command)->toContain("'password' => ['required', 'string', 'min:8', 'max:255']");
+    expect($command)->toContain("'password' => ['required', 'string', new ");
 });
 
 // ── BUG-05..07 ELIMINADOS post-R-PKG-047 D1 ──────────────────────────────
