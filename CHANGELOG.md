@@ -12,6 +12,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > `canMk()`**, y no avisa. El cableado correcto (`path repository` con symlink)
 > está en `docs/guides/ARRANQUE.md` del monorepo.
 
+## [UNRELEASED] — Un operador de filtro sin valor y los parámetros de lista mal escritos
+
+### Fixed
+
+- **`?filter[price][gt]=` daba `500`**, y también `gte`, `lt`, `lte`, `in` y `not_in` sin valor. Ahora comparan con un texto
+  vacío, como ya hacía `like`: en PostgreSQL, un `422` en `errors.filter` si la columna no es de texto. `eq` y `neq` sin
+  valor siguen pidiendo las filas sin valor o con valor.
+- **`?sort=name&dir[]=asc` daba `500`**: una dirección que no es un texto no cuenta, y ordena de mayor a menor como sin `dir`.
+- **`?cols[]=name` daba `500`** y ahora elige la columna. Una lista adentro de otra en `sort`, `include`, `with_count` o
+  `cols` (`?sort[][]=name`) también daba `500` y ahora se ignora.
+
 ## [UNRELEASED] — Una contraseña opcional hecha sólo de nulos
 
 ### Fixed
