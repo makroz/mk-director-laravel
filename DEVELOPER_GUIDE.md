@@ -3201,6 +3201,10 @@ sirviendo toda su ventana. Y decide con la fila del usuario **bloqueada**
 (`withLockedUser()`), no con lo que el request leyó al entrar: dos POST simultáneos
 veían los dos el código sin gastar. Los de recuperación, igual.
 
+**Un reset en el medio.** `withLockedUser()` no corre el paso si, desde que llegó el pedido, cambió la contraseña o se cerró su
+sesión. Así, una sesión que un reset cerró no empieza un enrolamiento (`401`), ni regenera los códigos de recuperación, ni
+apaga el segundo factor (el mismo `422` que un código equivocado).
+
 **Códigos de recuperación**: ocho, de 10 caracteres hexa (40 bits), guardados con
 SHA-256 y **no** con bcrypt. No son contraseñas elegidas por una persona: no hay
 diccionario contra el que un hash lento proteja, y con bcrypt cada intento
