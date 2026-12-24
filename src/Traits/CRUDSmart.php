@@ -791,9 +791,20 @@ trait CRUDSmart
             return $query->paginate($perPage);
         };
 
-        $paginator = $this->isCacheEnabled() && ! $esElJobDeExport
-            ? CacheManager::remember($cacheKey, $this->getCacheTags(), $this->getCacheTTL(), $resolver)
-            : $resolver();
+        // `?filter[status]=abc` on a numeric column: PostgreSQL refuses the
+        // value and the client got a 500. It is the client's mistake: 422.
+        // Any other query error is re-thrown unchanged.
+        try {
+            $paginator = $this->isCacheEnabled() && ! $esElJobDeExport
+                ? CacheManager::remember($cacheKey, $this->getCacheTags(), $this->getCacheTTL(), $resolver)
+                : $resolver();
+        } catch (QueryException $e) {
+            if (! $this->isInvalidValue($e) || empty($request->query('filter', $request->query('filters')))) {
+                throw $e;
+            }
+
+            throw ValidationException::withMessages(['filter' => 'El filtro tiene un valor que no corresponde a ese campo.']);
+        }
 
         // R-PKG-036 HALLAZGO-NEW-FASE15-06 fix (extension): si el modelo
         // extiende `AuthUser` (R-PKG-015 BUG-NEW-06 + R-PKG-022),
@@ -1560,6 +1571,16 @@ trait CRUDSmart
         }
 
         return $this->sendResponse(true, 'Eliminado con éxito');
+    }
+
+    /**
+     * PostgreSQL refused a value the column's type cannot hold: not a number, a
+     * uuid or a boolean (22P02), out of range (22003), a wrong date (22007,
+     * 22008) or a null character (22021). MySQL and SQLite compare anyway.
+     */
+    protected function isInvalidValue(QueryException $e): bool
+    {
+        return in_array((string) ($e->errorInfo[0] ?? $e->getCode()), ['22P02', '22003', '22007', '22008', '22021'], true);
     }
 
     /**

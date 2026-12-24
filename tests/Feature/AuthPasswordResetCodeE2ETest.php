@@ -24,6 +24,7 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Translation\ArrayLoader;
 use Illuminate\Translation\Translator;
 use Illuminate\Validation\Factory as ValidationFactory;
+use Illuminate\Validation\ValidationException;
 use Mk\Director\Auth\Controllers\BaseAuthController;
 use Mk\Director\Auth\Events\AuthEvent;
 use Mk\Director\Tests\MkLaravelTestCase;
@@ -441,4 +442,20 @@ it('E2E reset: the plaintext PIN never appears in the request response body', fu
 
     $plainCode = collect(Event::dispatched(AuthEvent::class))->first()[0]->payload['code'];
     expect((string) $response->getContent())->not->toContain($plainCode);
+});
+
+it('🔴 a password with a null character is a 422 that does not spend the code', function () {
+    bootResetCodeE2EContainer();
+    Event::fake([AuthEvent::class]);
+    $controller = new ResetConcreteAuthController;
+    $user = seedResetUser('jane@example.com');
+    $controller->requestPasswordResetCode(Request::create('/x', 'POST', ['email' => 'jane@example.com']));
+    $code = collect(Event::dispatched(AuthEvent::class))->first()[0]->payload['code'];
+    $confirm = fn (string $password) => $controller->confirmPasswordResetCode(Request::create('/x', 'POST', [
+        'email' => 'jane@example.com', 'code' => $code, 'password' => $password, 'password_confirmation' => $password,
+    ]));
+
+    expect(fn () => $confirm("new\0Secret123"))->toThrow(ValidationException::class);
+    expect($user->fresh()->password)->toBe('old-hash')
+        ->and($confirm('newSecret123')->getStatusCode())->toBe(200);
 });

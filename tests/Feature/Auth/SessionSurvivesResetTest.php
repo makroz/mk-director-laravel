@@ -486,6 +486,36 @@ test('🔴 cerrar la sesión se lleva también lo que emitió un refresh que se 
         ->and(PersonalAccessToken::findToken($other['refresh_token']))->not->toBeNull();
 });
 
+test('🔴 el mismo refresh usado dos veces a la vez: vale uno, y como cualquier reuso cierra la sesión entera', function () {
+    config(['mk_director.auth.refresh.rotate_on_refresh' => true]);
+    $session = crossLogin($this);
+    $other = crossLogin($this);
+    $run = crossAt(1, fn () => app(TokenIssuer::class)->rotateRefreshToken($session['refresh_token'], 'admin'));
+
+    [$status, $body] = crossPost($this, 'refresh', ['refresh_token' => $session['refresh_token']]);
+
+    expect($run->crossed)->toBeTrue()
+        ->and($status)->toBe(401)
+        ->and($body['__extraData']['code'] ?? null)->toBe('ERR_REFRESH_REUSED')
+        ->and(PersonalAccessToken::query()->count())->toBe(2)
+        ->and(PersonalAccessToken::findToken($other['refresh_token']))->not->toBeNull();
+});
+
+test('🔴 la contraseña correcta seguida de un nulo no entra', function () {
+    [$status] = crossPost($this, 'login', ['email' => 'ops@netpizza.test', 'password' => "old-secret\0otra"]);
+
+    expect($status)->toBe(422)->and(PersonalAccessToken::query()->count())->toBe(0);
+});
+
+test('🔴 elegir una contraseña con un nulo es un 422 en el campo', function () {
+    $session = crossLogin($this);
+    [$status, $body] = crossPost($this, 'password/change', [
+        'current_password' => 'old-secret', 'password' => "nueva\0clave1", 'password_confirmation' => "nueva\0clave1",
+    ], $session['access_token']);
+
+    expect($status)->toBe(422)->and(json_encode($body))->toContain('caracteres que no se aceptan');
+});
+
 // ─── La fila se pide bloqueada ──────────────────────────────────────────────
 
 test('🔴 todo lo que abre o cierra sesiones toma la fila del usuario', function (string $path, array $body) {
