@@ -22,6 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`?sort=name&dir[]=asc` daba `500`**: una dirección que no es un texto no cuenta, y ordena de mayor a menor como sin `dir`.
 - **`?cols[]=name` daba `500`** y ahora elige la columna. Una lista adentro de otra en `sort`, `include`, `with_count` o
   `cols` (`?sort[][]=name`) también daba `500` y ahora se ignora.
+- **`?include[x]=category` y `?with_count[x]=notes` daban `500`**: la clave entre corchetes se tomaba como el nombre de la
+  relación. Ahora la clave no cuenta: es la misma lista que `include[]=category`.
 
 ## [UNRELEASED] — Una contraseña opcional hecha sólo de nulos
 

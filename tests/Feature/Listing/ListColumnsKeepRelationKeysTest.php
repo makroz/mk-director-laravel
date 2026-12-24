@@ -100,7 +100,11 @@ final class KrkWithCountController extends SmartController
 
 final class KrkIncludeController extends SmartController
 {
-    protected array $mkConfig = ['model' => KrkItem::class, 'allowedIncludes' => ['category', 'notes']];
+    protected array $mkConfig = [
+        'model' => KrkItem::class,
+        'allowedIncludes' => ['category', 'notes'],
+        'allowedWithCount' => ['notes'],
+    ];
 }
 
 beforeEach(function () {
@@ -252,6 +256,22 @@ test('🔴 ?cols=name con `?include=`: las relaciones pedidas por el cliente tam
         ->and($rows['dos']['category']['name'] ?? null)->toBe('azul')
         ->and(array_column($rows['uno']['notes'] ?? [], 'body'))->toEqualCanonicalizing(['uno-a', 'uno-b']);
 });
+
+test('🔴 a list of names written with keys is the same list, not a 500', function (string $query) {
+    $rows = krkRows($this, "/api/krk-include?{$query}");
+
+    expect(array_keys($rows))->toBe(['uno', 'dos', 'tres'])
+        ->and($rows['uno']['category']['name'] ?? null)->toBe('roja')
+        ->and($rows['uno']['notes_count'] ?? null)->toBe(2)
+        ->and($rows['tres']['notes_count'] ?? null)->toBe(0);
+})->with([
+    'without keys' => ['sort[]=id&dir=asc&include[]=category&with_count[]=notes'],
+    '`include`' => ['sort=id&dir=asc&include[x]=category&with_count=notes'],
+    '`include`, the key is another relation' => ['sort=id&dir=asc&include[notes]=category&with_count=notes'],
+    '`with_count`' => ['sort=id&dir=asc&include=category&with_count[x]=notes'],
+    '`sort`' => ['sort[x]=id&dir=asc&include=category&with_count=notes'],
+    '`cols`' => ['sort=id&dir=asc&include=category&with_count=notes&cols[x]=name'],
+]);
 
 test('sin `cols` el SELECT no se toca: sigue siendo `*`', function () {
     $query = KrkItem::query()->with(['category', 'notes']);
