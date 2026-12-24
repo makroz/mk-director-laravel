@@ -1,0 +1,36 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\{{ModuleName}}\Requests;
+
+use Illuminate\Foundation\Http\FormRequest;
+use Mk\Director\Auth\Rules\NoNullCharacter;
+
+/**
+ * Validación para crear un {{ModuleName}}.
+ *
+ * Generado por `php artisan mk:module {{ModuleName}} --with-rbac`.
+ *
+ * Si agregás una columna a la tabla, sumá su regla acá y en
+ * `Update{{ModuleName}}Request`: sin regla no se guarda, y no hay ningún error.
+ */
+class Store{{ModuleName}}Request extends FormRequest
+{
+    public function authorize(): bool
+    {
+        return true; // La Policy del modelo ya corrió en el controller.
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function rules(): array
+    {
+        return [
+            'name' => ['required', 'string', 'max:255'],
+            'email' => ['required', 'string', 'email', 'max:255', 'unique:{{moduleNameLower}}_users,email'],
+            'password' => ['required', 'string', new NoNullCharacter, 'min:8', 'max:255'],
+        ];
+    }
+}

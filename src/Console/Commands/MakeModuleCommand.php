@@ -122,6 +122,7 @@ class MakeModuleCommand extends Command
             $this->info("✅ Módulo {$moduleName} con RBAC triad generado:");
             $this->line('   • 3 Models    (User, Role, Ability) — tablas `{scope}_users`, `{scope}_roles`, `{scope}_abilities`');
             $this->line('   • 3 Controllers (CRUD + assignRole/revokeRole/syncAbilities)');
+            $this->line('   • 2 Requests  (alta y edición del user)');
             $this->line("   • 3 Policies  ({$moduleName}Policy, RolePolicy, AbilityPolicy) — default-deny + super-admin bypass");
             $this->line('   • 1 Service   (RbacService — singleton)');
             $this->line('   • 5 Migrations con FK constraints');
@@ -172,9 +173,10 @@ class MakeModuleCommand extends Command
      *
      * Spec: RBAC-001..005 (R-PKG-008).
      *
-     * Total de archivos: 20
+     * Total de archivos: 22
      *   - 3 Models (User, Role, Ability)
      *   - 3 Controllers (UserController, RoleController, AbilityController)
+     *   - 2 Requests (alta y edición del user)
      *   - 3 Policies ({Name}Policy, RolePolicy, AbilityPolicy)
      *   - 1 Service (RbacService — reemplaza el service estándar)
      *   - 1 DTO (estándar, reusado)
@@ -200,6 +202,10 @@ class MakeModuleCommand extends Command
         $this->generateFile($moduleName, 'controller-user.stub', 'Controllers', "{$moduleName}Controller.php", $stubFolder);
         $this->generateFile($moduleName, 'controller-role.stub', 'Controllers', 'RoleController.php', $stubFolder);
         $this->generateFile($moduleName, 'controller-ability.stub', 'Controllers', 'AbilityController.php', $stubFolder);
+
+        // ─── Requests (2) ───────────────────────────────────────────────────
+        $this->generateFile($moduleName, 'store-user-request.stub', 'Requests', "Store{$moduleName}Request.php", $stubFolder);
+        $this->generateFile($moduleName, 'update-user-request.stub', 'Requests', "Update{$moduleName}Request.php", $stubFolder);
 
         // ─── Policies (3) ───────────────────────────────────────────────────
         $this->generateFile($moduleName, 'policy-user.stub', 'Policies', "{$moduleName}Policy.php", $stubFolder);

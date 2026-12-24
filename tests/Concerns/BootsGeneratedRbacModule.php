@@ -64,6 +64,7 @@ trait BootsGeneratedRbacModule
 
         foreach (['Models/Squad', 'Models/Role', 'Models/Ability', 'Services/RbacService',
             'Policies/SquadPolicy', 'Policies/RolePolicy', 'Policies/AbilityPolicy',
+            'Requests/StoreSquadRequest', 'Requests/UpdateSquadRequest',
             'Controllers/SquadController', 'Controllers/RoleController', 'Controllers/AbilityController',
             'SquadModuleServiceProvider'] as $file) {
             if (! class_exists('App\\Modules\\Squad\\'.str_replace('/', '\\', $file), false)) {

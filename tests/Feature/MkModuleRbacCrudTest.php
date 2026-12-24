@@ -75,6 +75,58 @@ test('un super-admin usa el CRUD de usuarios, roles y abilities, y escribe', fun
     'abilities' => ['squad-abilities', 'squad_abilities', ['name' => 'squad.reports.view'], ['name' => 'squad.reports.export']],
 ]);
 
+// ─── El alta y la edición de usuarios validan ─────────────────────────────
+
+test('el alta rechaza con 422 en el campo lo que no se puede guardar, y no crea a nadie', function (array $change, string $field) {
+    $count = DB::table('squad_users')->count();
+    $data = array_filter(array_replace(['name' => 'nuevo', 'email' => 'nuevo@squad.test', 'password' => 'secreto123'], $change), fn ($v) => $v !== null);
+
+    [$status, $body] = $this->rbacSend('POST', '/api/squads', $data, $this->u['owner']);
+
+    expect($status)->toBe(422, json_encode($body))
+        ->and(array_keys($body['errors']))->toBe([$field])
+        ->and(DB::table('squad_users')->count())->toBe($count);
+})->with([
+    'contraseña corta' => [['password' => 'corta'], 'password'],
+    'contraseña con un carácter nulo' => [['password' => "secreto123\0x"], 'password'],
+    'sin contraseña' => [['password' => null], 'password'],
+    'sin nombre' => [['name' => null], 'name'],
+    'email de otro' => [['email' => 'victim@squad.test'], 'email'],
+]);
+
+test('un alta en lote con una contraseña con un carácter nulo da 422 y no crea a nadie', function () {
+    $count = DB::table('squad_users')->count();
+
+    [$status, $body] = $this->rbacSend('POST', '/api/squads', [
+        ['name' => 'uno', 'email' => 'uno@squad.test', 'password' => 'secreto123'],
+        ['name' => 'dos', 'email' => 'dos@squad.test', 'password' => "secreto123\0x"],
+    ], $this->u['owner']);
+
+    expect($status)->toBe(422, json_encode($body))
+        ->and(array_keys($body['errors']))->toBe(['1.password'])
+        ->and(DB::table('squad_users')->count())->toBe($count);
+});
+
+test('la edición rechaza una contraseña que no sirve y no la cambia', function (?string $password) {
+    [$status, $body] = $this->rbacSend('PUT', "/api/squads/{$this->u['victim']}", ['password' => $password], $this->u['owner']);
+
+    expect($status)->toBe(422, json_encode($body))
+        ->and(array_keys($body['errors']))->toBe(['password'])
+        ->and(DB::table('squad_users')->where('id', $this->u['victim'])->value('password'))->toBe('hash-original');
+})->with(['corta' => ['corta'], 'con un carácter nulo' => ["secreto123\0x"], 'null' => [null]]);
+
+test('la edición acepta el email propio y una contraseña nueva, y rechaza el email de otro', function () {
+    $uri = "/api/squads/{$this->u['victim']}";
+
+    [$status] = $this->rbacSend('PUT', $uri, ['email' => 'victim@squad.test', 'password' => 'secreto123'], $this->u['owner']);
+    expect($status)->toBe(200)
+        ->and(password_verify('secreto123', DB::table('squad_users')->where('id', $this->u['victim'])->value('password')))->toBeTrue();
+
+    [$status, $body] = $this->rbacSend('PUT', $uri, ['email' => 'worker@squad.test'], $this->u['owner']);
+    expect($status)->toBe(422, json_encode($body))
+        ->and(array_keys($body['errors']))->toBe(['email']);
+});
+
 // ─── La Policy corre: sin la ability, 403 y nada escrito ─────────────────
 
 test('sin actor, el CRUD da 403 y no escribe', function () {
