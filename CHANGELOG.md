@@ -35,12 +35,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Compartir un manual con `target` como lista (`["slug:admin"]`), o revocar un enlace con un id que no es un uuid, respondía
+  `500`.** Ahora es un `422` en `errors.target` y un `404`.
 - **Pedir otro código no mandaba nada durante 10 minutos**, aunque el anterior estuviera gastado o el correo se hubiera
   perdido, y recuperar la contraseña decía igual que lo enviaba. `otp.throttle.max` (3) no se usaba. Ahora son hasta `max`
   códigos por `window_seconds`, uno por minuto mientras el último sirve; uno gastado o bloqueado no espera. La cuenta va en la
   caché, como los `throttle:` de las rutas. Para el comportamiento anterior: `MK_AUTH_OTP_THROTTLE_MAX=1`.
 - **Elegir una contraseña con un carácter nulo daba `500`** y, con código, lo gastaba. Ahora es un `422` y el código sigue
   sirviendo. Los formularios propios que guardan una contraseña (alta, CRUD) tienen que sumar la regla.
+- **Buscar con una lista en lugar de un texto (`?q[]=a` o `?search[]=a`) respondía `500`** en todo listado de `CRUDSmart`. Ahora la
+  lista sale sin buscar, y ese valor no se guarda en el estado del listado.
+- **Un filtro mal escrito (`?filter[status][]=1`, un operador que no existe, o una lista como valor) respondía `500`** en todo
+  listado de `CRUDSmart`. Ahora es un `422` en `errors.filter`. `ListManager` tira `InvalidFilterException`, que sigue siendo
+  una `InvalidArgumentException`.
 
 ## [UNRELEASED] — Un reset tampoco deja un vínculo con Google o Apple
 
