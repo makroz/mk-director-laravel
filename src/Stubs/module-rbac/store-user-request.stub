@@ -10,8 +10,10 @@ use Mk\Director\Auth\Rules\NoNullCharacter;
 /**
  * Validación para crear un {{ModuleName}}.
  *
- * Generado por `php artisan mk:module {{ModuleName}} --with-rbac`. Si agregás
- * una columna a la tabla, sumá su regla acá y en `Update{{ModuleName}}Request`.
+ * Generado por `php artisan mk:module {{ModuleName}} --with-rbac`.
+ *
+ * Si agregás una columna a la tabla, sumá su regla acá y en
+ * `Update{{ModuleName}}Request`: sin regla no se guarda, y no hay ningún error.
  */
 class Store{{ModuleName}}Request extends FormRequest
 {

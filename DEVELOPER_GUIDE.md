@@ -311,7 +311,7 @@ Genera **22 archivos** en `app/Modules/Admin/`:
 | Carpeta | Archivos | Propósito |
 |---|---|---|
 | `Models/` | `Admin.php`, `Role.php`, `Ability.php` | Eloquent models del scope RBAC |
-| `Http/Controllers/` | `AdminController.php`, `RoleController.php`, `AbilityController.php` | CRUD + acciones custom (`assignRole`, `syncAbilities`) |
+| `Controllers/` | `AdminController.php`, `RoleController.php`, `AbilityController.php` | CRUD + acciones custom (`assignRole`, `syncAbilities`) |
 | `Requests/` | `StoreAdminRequest.php`, `UpdateAdminRequest.php` | Validación del alta y la edición del usuario |
 | `Policies/` | `AdminPolicy.php`, `RolePolicy.php`, `AbilityPolicy.php` | Default-deny + `before()` super-admin bypass |
 | `Services/` | `RbacService.php` | Helper: `assignRole`, `syncAbilities`, `userHasAbility` |
@@ -340,8 +340,8 @@ Genera **22 archivos** en `app/Modules/Admin/`:
   `'authorize_with_policy' => true` y NO declaran `service` (`RbacService` no
   es un `MkModuleServiceInterface`; declararlo daba 500 en los 15 endpoints).
 - **Validación del usuario**: `name`, `email` (único en `admin_users`) y `password` (8 a 255, sin carácter nulo) dan `422` en
-  el campo. Al editar sólo se mira lo que viene; para no cambiar la contraseña, no la mandes (`null` es un `422`). Si agregás
-  una columna, sumá su regla en los dos Requests.
+  el campo. Al editar sólo se mira lo que viene; para no cambiar la contraseña, no la mandes (`null` es un `422`). 🔴 Si
+  agregás una columna, sumá su regla en los dos Requests: sin regla no se guarda, y no hay ningún error (`write_only_validated`).
 - **Escalada**: `assignRole`, `revokeRole`, `syncAbilities` y el
   `update`/`destroy` de usuarios y roles pasan por
   `Mk\Director\Auth\Access\ModuleRbacGrantGuard` (403, mismos códigos que
@@ -372,8 +372,8 @@ $ php artisan mk:module Admin --with-rbac --middleware=api,auth:admin
    ✅ Models/Admin.php
    ✅ Models/Role.php
    ✅ Models/Ability.php
-   ✅ Http/Controllers/AdminController.php
-   ... (18 archivos más)
+   ✅ Controllers/AdminController.php
+   ... (13 archivos más)
    ✅ Database/Migrations/2026_06_24_153022_create_admin_users_table.php
    ... (4 migrations más)
  - Auto-registrado en bootstrap/providers.php

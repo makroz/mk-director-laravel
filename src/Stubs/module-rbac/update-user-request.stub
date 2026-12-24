@@ -13,6 +13,7 @@ use Mk\Director\Auth\Rules\NoNullCharacter;
  *
  * Generado por `php artisan mk:module {{ModuleName}} --with-rbac`. Para no
  * cambiar la contraseña, no la mandes: `null` o vacía es un 422.
+ * Una columna sin regla acá no se guarda, y no hay ningún error.
  */
 class Update{{ModuleName}}Request extends FormRequest
 {
