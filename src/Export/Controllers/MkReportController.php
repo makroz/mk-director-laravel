@@ -7,6 +7,7 @@ namespace Mk\Director\Export\Controllers;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use InvalidArgumentException;
 use Mk\Director\Controllers\BaseController;
 use Mk\Director\Export\AsyncExportManager;
@@ -156,7 +157,8 @@ final class MkReportController extends BaseController
      */
     public function customReports(Request $request): JsonResponse
     {
-        $module = (string) $request->input('module', '');
+        $module = $request->input('module');
+        $module = is_string($module) ? $module : '';
 
         $customs = $module !== ''
             ? app(CustomReportRegistry::class)->forModule($module)
@@ -182,7 +184,8 @@ final class MkReportController extends BaseController
      */
     private function suyoOFalla(Request $request, string $uuid): MkReport|JsonResponse
     {
-        $reporte = MkReport::query()->where('uuid', $uuid)->first();
+        // Lo que no es un uuid no existe: PostgreSQL rechaza la consulta y era un 500.
+        $reporte = Str::isUuid($uuid) ? MkReport::query()->where('uuid', $uuid)->first() : null;
 
         if (! $reporte) {
             return $this->sendError('Reporte no encontrado.', [], 404);

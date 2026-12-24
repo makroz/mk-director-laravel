@@ -28,7 +28,9 @@ final class CsvGenerator
         private readonly array $headers,
         private readonly string $separator = ',',
         private readonly string $enclosure = '"',
-        private readonly string $escape = '\\',
+        // Vacío a propósito: con la barra invertida, un dato que trae `\"` cierra
+        // la celda y lo que sigue pasa a ser otra, que puede ser una fórmula.
+        private readonly string $escape = '',
         private readonly int $chunkSize = 1000,
         /**
          * Título del reporte, para replicar el encabezado del PDF en las
@@ -144,11 +146,27 @@ final class CsvGenerator
     }
 
     /**
+     * 🔴 Una planilla ejecuta como fórmula todo texto que empieza con `=`, `+`,
+     * `-` o `@` (también detrás de espacios, tabs o saltos). El CSV no tiene
+     * tipos: la única defensa es el apóstrofo adelante, que la planilla lee
+     * como «esto es texto».
+     *
+     * Un número con signo o un teléfono (`-50.25`, `-1.0E-5`, `+591 70000000`) pasa tal
+     * cual: sin letras no puede llamar a nada ni leer otra celda.
+     */
+    private static function sinFormula(string $campo): string
+    {
+        return preg_match('/^\s*[=+\-@]/', $campo) === 1 && ! is_numeric($campo) && preg_match('/^[+\-][\d\s.,()\-]*$/', $campo) !== 1
+            ? "'".$campo
+            : $campo;
+    }
+
+    /**
      * @param  resource  $fp
      * @param  array<int, string>  $campos
      */
     private function escribir($fp, array $campos): void
     {
-        fputcsv($fp, $campos, $this->separator, $this->enclosure, $this->escape);
+        fputcsv($fp, array_map(self::sinFormula(...), $campos), $this->separator, $this->enclosure, $this->escape);
     }
 }
