@@ -12,6 +12,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > `canMk()`**, y no avisa. El cableado correcto (`path repository` con symlink)
 > está en `docs/guides/ARRANQUE.md` del monorepo.
 
+## [UNRELEASED] — Pedir otro código, contraseñas con un nulo y refresh a la vez
+
+### Security
+
+- **El mismo refresh usado dos veces a la vez valía las dos** (con rotación): quedaban dos sesiones vivas y el reuso no se
+  detectaba. Ahora se vuelve a mirar con la fila del usuario tomada: el segundo recibe `401 ERR_REFRESH_REUSED` y la sesión
+  entera se cierra, igual que cuando llegan de a uno. Un cliente que manda dos refresh a la vez tiene que serializarlos
+  (`@makroz/web` y `@makroz/mobile` ya lo hacen).
+- **La contraseña correcta seguida de un carácter nulo y cualquier otra cosa entraba**: bcrypt corta en el nulo. Ahora es un
+  `422` en el campo (`Auth\Rules\NoNullCharacter`).
+
+### Fixed
+
+- **Pedir otro código no mandaba nada durante 10 minutos**, aunque el anterior estuviera gastado o el correo se hubiera
+  perdido, y recuperar la contraseña decía igual que lo enviaba. `otp.throttle.max` (3) no se usaba. Ahora son hasta `max`
+  códigos por `window_seconds`, uno por minuto mientras el último sirve; uno gastado o bloqueado no espera. La cuenta va en la
+  caché, como los `throttle:` de las rutas. Para el comportamiento anterior: `MK_AUTH_OTP_THROTTLE_MAX=1`.
+- **Elegir una contraseña con un carácter nulo daba `500`** y, con código, lo gastaba. Ahora es un `422` y el código sigue
+  sirviendo. Los formularios propios que guardan una contraseña (alta, CRUD) tienen que sumar la regla.
+
 ## [UNRELEASED] — Un reset tampoco deja un vínculo con Google o Apple
 
 ### Security

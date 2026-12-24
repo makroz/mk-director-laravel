@@ -26,6 +26,7 @@ use Mk\Director\Auth\Events\AuthEvent;
 use Mk\Director\Auth\Exceptions\DpopProofException;
 use Mk\Director\Auth\Exceptions\StaleCredentialsException;
 use Mk\Director\Auth\Models\AuthUser;
+use Mk\Director\Auth\Rules\NoNullCharacter;
 use Mk\Director\Auth\Services\AccountStatus;
 use Mk\Director\Auth\Services\EmailOtpService;
 use Mk\Director\Auth\Services\InvalidRefreshTokenException;
@@ -378,7 +379,7 @@ abstract class BaseAuthController extends BaseController
             $loginField => $loginField === 'email'
                 ? ['required', 'email', 'max:255']
                 : ['required', 'string', 'max:255'],
-            'password' => ['required', 'string'],
+            'password' => ['required', 'string', new NoNullCharacter],
             // «Equipo público» (§ 3.23): el refresh vence a los 15 min sin uso.
             // Se valida acá, ANTES de la clave: un 422 después diría que acertó.
             TokenIssuer::PUBLIC_DEVICE_FIELD => ['sometimes', 'boolean'],
@@ -866,7 +867,7 @@ abstract class BaseAuthController extends BaseController
                 ? ['required', 'email', 'max:255']
                 : ['required', 'string', 'max:255'],
             'token' => ['required', 'string'],
-            'password' => ['required', 'string', 'min:8', 'max:255', 'confirmed'],
+            'password' => ['required', 'string', new NoNullCharacter, 'min:8', 'max:255', 'confirmed'],
         ]);
 
         if (! Schema::hasTable($table)) {
@@ -958,8 +959,8 @@ abstract class BaseAuthController extends BaseController
         $this->throttlePasswordChange($user);
 
         $data = $request->validate([
-            'current_password' => ['required', 'string'],
-            'password' => ['required', 'string', 'min:8', 'max:255', 'confirmed'],
+            'current_password' => ['required', 'string', new NoNullCharacter],
+            'password' => ['required', 'string', new NoNullCharacter, 'min:8', 'max:255', 'confirmed'],
         ]);
 
         $revokeOthers = (bool) config('mk_director.auth.password_change.revoke_other_sessions', true);
@@ -1086,7 +1087,7 @@ abstract class BaseAuthController extends BaseController
 
         $data = $request->validate([
             'code' => ['required', 'string'],
-            'password' => ['required', 'string', 'min:8', 'max:255', 'confirmed'],
+            'password' => ['required', 'string', new NoNullCharacter, 'min:8', 'max:255', 'confirmed'],
         ]);
 
         $scope = $this->authScope();
@@ -1240,7 +1241,7 @@ abstract class BaseAuthController extends BaseController
                 ? ['required', 'email', 'max:255']
                 : ['required', 'string', 'max:255'],
             'code' => ['required', 'string'],
-            'password' => ['required', 'string', 'min:8', 'max:255', 'confirmed'],
+            'password' => ['required', 'string', new NoNullCharacter, 'min:8', 'max:255', 'confirmed'],
         ]);
 
         $invalid = fn (): JsonResponse => $this->sendError(
@@ -1583,7 +1584,7 @@ abstract class BaseAuthController extends BaseController
             'nonce' => ['nullable', 'string', 'max:255'],
             'authorization_code' => ['nullable', 'string', 'max:2048'],
             'redirect_uri' => ['nullable', 'string', 'url', 'max:2048'],
-            'current_password' => [$proof === 'password' ? 'required' : 'nullable', 'string'],
+            'current_password' => [$proof === 'password' ? 'required' : 'nullable', 'string', new NoNullCharacter],
             'code' => ['nullable', 'string', 'max:32'],
             'reauth_provider' => ['nullable', 'string', 'max:32'],
             'reauth_id_token' => ['nullable', 'string', 'max:8192'],
@@ -1952,7 +1953,7 @@ abstract class BaseAuthController extends BaseController
         }
 
         $data = $request->validate([
-            'current_password' => ['required', 'string'],
+            'current_password' => ['required', 'string', new NoNullCharacter],
         ]);
 
         if (! Hash::check($data['current_password'], (string) $user->getAuthPassword())) {
@@ -2457,7 +2458,7 @@ abstract class BaseAuthController extends BaseController
         }
 
         if ($policy->requiresPasswordToEnable()) {
-            $data = $request->validate(['current_password' => ['required', 'string']]);
+            $data = $request->validate(['current_password' => ['required', 'string', new NoNullCharacter]]);
 
             if (! Hash::check($data['current_password'], (string) $user->getAuthPassword())) {
                 return $this->sendError(
@@ -2603,7 +2604,7 @@ abstract class BaseAuthController extends BaseController
         }
 
         $data = $request->validate([
-            'current_password' => ['required', 'string'],
+            'current_password' => ['required', 'string', new NoNullCharacter],
             'code' => ['required', 'string'],
         ]);
 

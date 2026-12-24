@@ -832,16 +832,27 @@ class TokenIssuer
         $family = self::familyOf($abilities) ?? 'token-'.$tokenModel->getKey();
         $idle = self::idleSecondsOf($abilities);
 
-        return self::withUserLocked($user, function () use ($user, $tokenModel, $abilities, $family, $jkt, $idle, $refreshToken): array {
-            // 🔴 Con la fila tomada, se vuelve a mirar que el refresh siga ahí: un
-            // reset que se cruzó ya cerró esta sesión, y lo que se emitiera acá la
-            // dejaría viva.
-            if (! self::tokenModelClass()::query()->whereKey($tokenModel->getKey())->exists()) {
+        $result = self::withUserLocked($user, function () use ($user, $tokenModel, $abilities, $family, $jkt, $idle, $refreshToken): ?array {
+            // 🔴 Con la fila tomada, se vuelve a leer el refresh: un reset que se
+            // cruzó ya cerró esta sesión, y lo que se emitiera acá la dejaría viva.
+            $current = self::tokenModelClass()::query()->find($tokenModel->getKey());
+            if (! $current) {
                 throw InvalidRefreshTokenException::notFound();
+            }
+
+            // Otro pedido con el mismo refresh lo rotó mientras este esperaba la
+            // fila: es el mismo reuso de arriba. Se avisa con null y se rechaza
+            // afuera: una excepción acá desharía la revocación.
+            if (in_array(self::ROTATED_ABILITY, self::flattenAbilities($current->abilities ?? []), true)) {
+                self::revokeFamily($current, $family);
+
+                return null;
             }
 
             return $this->renewSession($user, $tokenModel, $abilities, $family, $jkt, $idle, $refreshToken);
         });
+
+        return $result ?? throw InvalidRefreshTokenException::reused();
     }
 
     /**
@@ -863,8 +874,6 @@ class TokenIssuer
         if ($this->rotatesOnRefresh()) {
             // Rotar: el viejo queda como lápida (no se borra, para reconocerlo
             // si vuelve) y se emite uno nuevo de la misma familia.
-            // ponytail: dos refresh simultáneos con el mismo token rotan los dos
-            // (no hay claim atómico); el cliente tiene que serializar el refresh.
             $tombstone = array_values(array_diff($abilities, [self::REFRESH_ABILITY, self::FAMILY_PREFIX.$family]));
             $tokenModel->forceFill([
                 'abilities' => [...$tombstone, self::ROTATED_ABILITY, self::FAMILY_PREFIX.$family],

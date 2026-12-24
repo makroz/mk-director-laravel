@@ -715,6 +715,10 @@ return [
         //                    keyed by `(auth_scope, purpose, identifier)`
         //                    so it survives across IPs/sessions for the
         //                    same account).
+        //                    `max` codes per `window_seconds`, one per
+        //                    minute while the last one still works. Counted
+        //                    in the cache: a store that does not persist
+        //                    (`array`) leaves only the minute.
         'otp' => [
             'length' => (int) env('MK_AUTH_OTP_LENGTH', 6),
             'ttl_seconds' => (int) env('MK_AUTH_OTP_TTL_SECONDS', 600),
