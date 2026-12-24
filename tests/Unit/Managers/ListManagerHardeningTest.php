@@ -54,14 +54,14 @@ test('ListManager source: applySearch truncates the search term to max_length', 
 /**
  * T4.2 — Operator whitelist (R3-007)
  */
-test('ListManager source: applyFilterOperator throws InvalidArgumentException on unknown operator', function () {
+test('ListManager source: applyFilterOperator throws InvalidFilterException on unknown operator', function () {
     $src = (string) file_get_contents(__DIR__ . '/../../../src/Managers/ListManager.php');
 
     // The previous behavior was `$sqlOp = $operators[$op] ?? '=';` — silent
     // fallback to '=' for any unknown operator. After this change, the
     // lookup throws so the misconfiguration is loud.
     expect($src)->toContain("array_key_exists(\$op, \$operators)");
-    expect($src)->toContain('InvalidArgumentException');
+    expect($src)->toContain('InvalidFilterException');
     expect($src)->not->toMatch('/\$operators\[\$op\]\s*\?\?\s*[\'"]=/');
 });
 

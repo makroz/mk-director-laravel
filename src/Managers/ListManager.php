@@ -359,7 +359,7 @@ class ListManager
         // 1. Search
         if ($request->has('q') || $request->has('search')) {
             $q = $request->query('q', $request->query('search'));
-            if ($q !== '' && $q !== null) {
+            if (is_string($q) && $q !== '') {
                 $applied['q'] = $q;
             }
         } elseif ($restaurar && isset($saved['q'])) {
@@ -583,7 +583,7 @@ class ListManager
 
             if (is_array($value)) {
                 foreach ($value as $op => $val) {
-                    self::applyFilterOperator($query, $field, $op, $val);
+                    self::applyFilterOperator($query, $field, (string) $op, $val);
                 }
             } else {
                 $query->where($field, '=', $value);
@@ -608,11 +608,15 @@ class ListManager
         ];
 
         if (! array_key_exists($op, $operators)) {
-            throw new \InvalidArgumentException(sprintf(
+            throw new InvalidFilterException(sprintf(
                 'ListManager: unknown filter operator "%s". Allowed: %s.',
                 $op,
                 implode(', ', array_keys($operators)),
             ));
+        }
+
+        if (is_array($val)) {
+            throw new InvalidFilterException(sprintf('ListManager: the filter operator "%s" takes a single value, not a list.', $op));
         }
 
         $sqlOp = $operators[$op];
@@ -827,7 +831,8 @@ class ListManager
     {
         $search = $request->query('q', $request->query('search'));
 
-        if (empty($search) || empty($searchable)) {
+        // `?q[]=a` is an array: not a text to search, so the list is not filtered.
+        if (! is_string($search) || empty($search) || empty($searchable)) {
             return $query;
         }
 
