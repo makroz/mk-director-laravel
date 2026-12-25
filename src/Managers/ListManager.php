@@ -559,13 +559,16 @@ class ListManager
 
     /**
      * The names of a parameter written `a,b` or `x[]=a&x[]=b`. A list inside
-     * the list (`x[][]=a`) is no name: it is left out.
+     * the list (`x[][]=a`) is no name: it is left out. The keys of the client
+     * (`x[k]=a`) are dropped: `with()` takes a key as the name of the relation.
      *
-     * @return array<int|string, string>
+     * @return list<string>
      */
     private static function texts(mixed $value): array
     {
-        return array_map('trim', array_filter(is_array($value) ? $value : explode(',', (string) $value), 'is_string'));
+        $names = is_array($value) ? $value : explode(',', (string) $value);
+
+        return array_map('trim', array_values(array_filter($names, 'is_string')));
     }
 
     /** The direction of a sort field without `-`: `desc` unless a text says otherwise (`dir[]=asc` is none). */
