@@ -12,6 +12,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > `canMk()`**, y no avisa. El cableado correcto (`path repository` con symlink)
 > está en `docs/guides/ARRANQUE.md` del monorepo.
 
+## [UNRELEASED] — Un operador de filtro sin valor y los parámetros de lista mal escritos
+
+### Fixed
+
+- **`?filter[price][gt]=` daba `500`**, y también `gte`, `lt`, `lte`, `in` y `not_in` sin valor. Ahora comparan con un texto
+  vacío, como ya hacía `like`: en PostgreSQL, un `422` en `errors.filter` si la columna no es de texto. `eq` y `neq` sin
+  valor siguen pidiendo las filas sin valor o con valor.
+- **`?sort=name&dir[]=asc` daba `500`**: una dirección que no es un texto no cuenta, y ordena de mayor a menor como sin `dir`.
+- **`?cols[]=name` daba `500`** y ahora elige la columna. Una lista adentro de otra en `sort`, `include`, `with_count` o
+  `cols` (`?sort[][]=name`) también daba `500` y ahora se ignora.
+- **`?include[x]=category` y `?with_count[x]=notes` daban `500`**: la clave entre corchetes se tomaba como el nombre de la
+  relación. Ahora la clave no cuenta: es la misma lista que `include[]=category`.
+
+## [UNRELEASED] — Una contraseña opcional hecha sólo de nulos
+
+### Fixed
+
+- **En una contraseña `nullable`, un valor hecho sólo de espacios y caracteres nulos (`"\0"`) daba `500`**: Laravel lo tomaba
+  como vacío y se salteaba `NoNullCharacter`. Ahora es un `422` en el campo. `null`, el texto vacío y un campo que no vino
+  siguen pasando. No hay que regenerar nada: el arreglo está en la regla.
+- **También son un `422` dos casos que antes ignoraban ese valor sin avisar**: editar un usuario con el CRUD del scaffolder
+  (contestaba `200` y no cambiaba la contraseña) y vincular una cuenta social con `current_password` cuando la prueba es otra.
+
 ## [UNRELEASED] — Un dato no es una fórmula en los reportes
 
 ### Security

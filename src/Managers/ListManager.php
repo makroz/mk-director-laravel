@@ -110,7 +110,7 @@ class ListManager
             return $query;
         }
 
-        $columns = explode(',', $cols);
+        $columns = self::texts($cols);
 
         // Validar que las columnas existan en el modelo
         $fillable = $model->getFillable();
@@ -385,8 +385,7 @@ class ListManager
         if ($request->has('sort')) {
             $sort = $request->query('sort');
             if (is_string($sort) && $sort !== '') {
-                $dir = (string) $request->query('dir', $request->query('orderBy', 'desc'));
-                $applied['sort'] = self::sanitizeSortState((string) $sort, $model, $dir);
+                $applied['sort'] = self::sanitizeSortState($sort, $model, self::direction($request));
             }
         } elseif ($restaurar && isset($saved['sort'])) {
             $request->query->set('sort', $saved['sort']);
@@ -541,10 +540,7 @@ class ListManager
     {
         $include = $request->query('include');
         if (! empty($include) && ! empty($allowedIncludes)) {
-            $includes = is_array($include) ? $include : explode(',', $include);
-            // Trim and intersect to sanitize
-            $includes = array_map('trim', $includes);
-            $validIncludes = array_intersect($includes, $allowedIncludes);
+            $validIncludes = array_intersect(self::texts($include), $allowedIncludes);
             if (! empty($validIncludes)) {
                 $query->with($validIncludes);
             }
@@ -552,16 +548,35 @@ class ListManager
 
         $withCount = $request->query('with_count', $request->query('withCount'));
         if (! empty($withCount) && ! empty($allowedWithCount)) {
-            $counts = is_array($withCount) ? $withCount : explode(',', $withCount);
-            // Trim and intersect to sanitize
-            $counts = array_map('trim', $counts);
-            $validCounts = array_intersect($counts, $allowedWithCount);
+            $validCounts = array_intersect(self::texts($withCount), $allowedWithCount);
             if (! empty($validCounts)) {
                 $query->withCount($validCounts);
             }
         }
 
         return $query;
+    }
+
+    /**
+     * The names of a parameter written `a,b` or `x[]=a&x[]=b`. A list inside
+     * the list (`x[][]=a`) is no name: it is left out. The keys of the client
+     * (`x[k]=a`) are dropped: `with()` takes a key as the name of the relation.
+     *
+     * @return list<string>
+     */
+    private static function texts(mixed $value): array
+    {
+        $names = is_array($value) ? $value : explode(',', (string) $value);
+
+        return array_map('trim', array_values(array_filter($names, 'is_string')));
+    }
+
+    /** The direction of a sort field without `-`: `desc` unless a text says otherwise (`dir[]=asc` is none). */
+    private static function direction(Request $request): string
+    {
+        $dir = $request->query('dir', $request->query('orderBy', 'desc'));
+
+        return is_string($dir) ? $dir : 'desc';
     }
 
     public static function applyFilters(Request $request, Builder $query, array $allowedFilters = []): Builder
@@ -619,6 +634,13 @@ class ListManager
             throw new InvalidFilterException(sprintf('ListManager: the filter operator "%s" takes a single value, not a list.', $op));
         }
 
+        // `filter[price][gt]=` arrives as null (Laravel empties the text), which
+        // only `eq` and `neq` can compare: they ask for the rows without or with
+        // a value. For the others it is the empty text the client sent.
+        if ($val === null && $op !== 'eq' && $op !== 'neq') {
+            $val = '';
+        }
+
         $sqlOp = $operators[$op];
 
         if ($sqlOp === 'in') {
@@ -646,20 +668,19 @@ class ListManager
     public static function applySorting(Request $request, Builder $query, Model $model): Builder
     {
         $sort = $request->query('sort', $request->query('sortBy'));
-        $dir = $request->query('dir', $request->query('orderBy', 'desc'));
+        $dir = self::direction($request);
 
         if (! $sort) {
             // LAR-13: use $model->getKeyName() for the same reason as in apply() above.
             return $query->orderBy($model->getKeyName(), 'desc');
         }
 
-        $sortFields = is_array($sort) ? $sort : explode(',', $sort);
+        $sortFields = self::texts($sort);
         $sortable = self::sortable($model);
         $lastDir = 'desc';
         $sorted = [];
 
         foreach ($sortFields as $field) {
-            $field = trim($field);
             $currentDir = $dir;
 
             // Allow '-field' notation for desc

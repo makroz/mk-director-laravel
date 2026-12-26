@@ -4016,6 +4016,9 @@ Un valor que la columna no admite (`filter[status]=abc` en una numérica, un uui
 Un filtro mal escrito también es un **422** en `errors.filter`, en todos los motores: un operador que no existe
 (`filter[status][]=1`, `filter[age][gt3]=18`) o una lista como valor (`filter[status][in][]=1`; `in` va separado por comas).
 
+Un operador sin valor (`filter[price][gt]=`) compara con un texto vacío, así que en una columna numérica es el **422** del
+valor que no corresponde. `eq` y `neq` sin valor piden las filas sin valor (`IS NULL`) o con valor (`IS NOT NULL`).
+
 #### 🔴 `allowed_filters` es una WHITELIST, y lo que no declarás DESAPARECE
 
 ```php
