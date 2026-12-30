@@ -212,6 +212,23 @@ test('a batch over the most records is a 422 and no item is checked', function (
         ->and(array_keys(bulkRuleBody($this->httpPost("api/{$uri}", array_fill(0, 1001, [])))['errors']))->toBe(['items']);
 })->with(['with a store_request' => 'rules', 'without one' => 'plain', 'with one for the list' => 'list']);
 
+test('a query string does not lift the limit of a batch', function (string $uri) {
+    config(['mk_director.bulk.max_items' => 2]);
+
+    foreach (['0=x', 'page=1'] as $query) {
+        $response = $this->httpPost("api/{$uri}?{$query}", [['code' => 'A'], ['code' => 'B'], ['code' => 'C']]);
+        expect($response->getStatusCode())->toBe(422)
+            ->and(array_keys(bulkRuleBody($response)['errors']))->toBe(['items']);
+    }
+    expect(BulkRuleRow::query()->count())->toBe(0);
+})->with(['with a store_request' => 'rules', 'without one' => 'plain', 'with one for the list' => 'list']);
+
+test('a limit that is no whole number is the default one', function (mixed $limit) {
+    config(['mk_director.bulk.max_items' => $limit]);
+
+    expect(array_keys(bulkRuleBody($this->httpPost('api/plain', array_fill(0, 1001, [])))['errors']))->toBe(['items']);
+})->with(['99999999999999999999', '1e9', 'many', '0', -1, null]);
+
 test('a batch of optional fields is not one empty row', function () {
     $response = $this->httpPost('api/optional', [['code' => 'A'], ['note' => 'only a note']]);
 
