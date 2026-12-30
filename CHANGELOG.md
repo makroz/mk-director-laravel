@@ -12,6 +12,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > `canMk()`**, y no avisa. El cableado correcto (`path repository` con symlink)
 > está en `docs/guides/ARRANQUE.md` del monorepo.
 
+## [UNRELEASED] — Un alta masiva enorme
+
+### Changed
+
+- **Un `POST` con una lista de más de 1000 registros responde `422`** en `items`, sin revisar ninguno
+  (`mk_director.bulk.max_items`, env `MK_BULK_MAX_ITEMS`). Antes no había tope: cada registro pasa sus propias reglas, y
+  un solo cuerpo de 1 MB, con 349.000 registros vacíos, ocupaba el proceso más de un minuto. Si tu app manda más
+  registros por pedido, subí el tope o mandalos en varios.
+
 ## [UNRELEASED] — Un operador de filtro sin valor y los parámetros de lista mal escritos
 
 ### Fixed

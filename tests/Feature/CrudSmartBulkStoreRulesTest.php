@@ -119,6 +119,11 @@ class BulkOptionalController extends SmartController
     ];
 }
 
+class BulkPlainController extends SmartController
+{
+    protected array $mkConfig = ['model' => BulkRuleRow::class, 'features' => ['auto_cache' => false]];
+}
+
 class BulkListController extends SmartController
 {
     protected array $mkConfig = [
@@ -148,7 +153,7 @@ beforeEach(function () {
         $t->timestamps();
     });
 
-    foreach (['rules' => BulkRuleController::class, 'optional' => BulkOptionalController::class, 'list' => BulkListController::class] as $uri => $controller) {
+    foreach (['rules' => BulkRuleController::class, 'optional' => BulkOptionalController::class, 'list' => BulkListController::class, 'plain' => BulkPlainController::class] as $uri => $controller) {
         Route::middleware(['api'])->post("api/{$uri}", [$controller, 'store']);
     }
 });
@@ -190,6 +195,39 @@ test('one 422 holds the errors of every item by its number, and no hook runs', f
         ->and(BulkRuleRow::query()->count())->toBe(0)
         ->and(BulkRuleService::$after)->toBe([]);
 });
+
+test('a batch over the most records is a 422 and no item is checked', function (string $uri) {
+    config(['mk_director.bulk.max_items' => 2]);
+    $response = $this->httpPost("api/{$uri}", [[], [], []]);
+
+    expect($response->getStatusCode())->toBe(422)
+        ->and(array_keys(bulkRuleBody($response)['errors']))->toBe(['items'])
+        ->and(BulkRuleRequest::$validated)->toBe(0)
+        ->and(BulkRuleRow::query()->count())->toBe(0);
+
+    // The limit itself passes, and with a value that is no limit it is 1000.
+    expect($this->httpPost('api/optional', [['code' => 'A'], ['code' => 'B']])->getStatusCode())->toBe(201);
+    config(['mk_director.bulk.max_items' => '']);
+    expect($this->httpPost('api/optional', [['code' => 'C'], ['code' => 'D'], ['code' => 'E']])->getStatusCode())->toBe(201)
+        ->and(array_keys(bulkRuleBody($this->httpPost("api/{$uri}", array_fill(0, 1001, [])))['errors']))->toBe(['items']);
+})->with(['with a store_request' => 'rules', 'without one' => 'plain', 'with one for the list' => 'list']);
+
+test('a query string does not lift the limit of a batch', function (string $uri) {
+    config(['mk_director.bulk.max_items' => 2]);
+
+    foreach (['0=x', 'page=1'] as $query) {
+        $response = $this->httpPost("api/{$uri}?{$query}", [['code' => 'A'], ['code' => 'B'], ['code' => 'C']]);
+        expect($response->getStatusCode())->toBe(422)
+            ->and(array_keys(bulkRuleBody($response)['errors']))->toBe(['items']);
+    }
+    expect(BulkRuleRow::query()->count())->toBe(0);
+})->with(['with a store_request' => 'rules', 'without one' => 'plain', 'with one for the list' => 'list']);
+
+test('a limit that is no whole number is the default one', function (mixed $limit) {
+    config(['mk_director.bulk.max_items' => $limit]);
+
+    expect(array_keys(bulkRuleBody($this->httpPost('api/plain', array_fill(0, 1001, [])))['errors']))->toBe(['items']);
+})->with(['99999999999999999999', '1e9', 'many', '0', -1, null]);
 
 test('a batch of optional fields is not one empty row', function () {
     $response = $this->httpPost('api/optional', [['code' => 'A'], ['note' => 'only a note']]);
