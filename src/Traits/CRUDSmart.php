@@ -1151,6 +1151,15 @@ trait CRUDSmart
             return null;
         }
 
+        // Before any rule, with or without a `store_request`: each item is a request of its own.
+        $max = (int) config('mk_director.bulk.max_items', 1000);
+        $max = $max > 0 ? $max : 1000;
+        if (count($items) > $max) {
+            throw ValidationException::withMessages([
+                'items' => trans('validation.max.array', ['attribute' => 'items', 'max' => $max]),
+            ]);
+        }
+
         $formRequest = $this->formRequestFor('store_request', $request);
         if ($formRequest === null) {
             return null;
