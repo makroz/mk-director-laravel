@@ -1131,6 +1131,20 @@ trait CRUDSmart
     }
 
     /**
+     * Before any rule, with or without a `store_request`: each item is a request of its own.
+     */
+    private function refuseOversizedBatch(array $items): void
+    {
+        $max = filter_var(config('mk_director.bulk.max_items'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) ?: 1000;
+
+        if (count($items) > $max && $this->isBulkPayload($items)) {
+            throw ValidationException::withMessages([
+                'items' => trans('validation.max.array', ['attribute' => 'items', 'max' => $max]),
+            ]);
+        }
+    }
+
+    /**
      * The FormRequest of each item of a batch, already validated, or `null` when the
      * payload is not a batch or the CRUD has no `store_request`.
      *
@@ -1146,7 +1160,11 @@ trait CRUDSmart
      */
     private function validatedBatch(Request $request): ?array
     {
+        // `store()` reads the list again with the query in it: `?0=x` must not skip the limit.
+        $this->refuseOversizedBatch($this->inItemOrder($request->all()));
+
         $items = $this->inItemOrder(array_diff_key($request->all(), $request->query()));
+        $this->refuseOversizedBatch($items);
         if (! $this->isBulkPayload($items)) {
             return null;
         }

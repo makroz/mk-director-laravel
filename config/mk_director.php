@@ -22,6 +22,19 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Alta masiva (`POST` con una lista de registros)
+    |--------------------------------------------------------------------------
+    |
+    | Con más registros que `max_items` responde un 422 en `items` sin revisar
+    | ninguno. Cada registro pasa sus propias reglas: con un cuerpo de 1 MB son
+    | cientos de miles, y el pedido ocupaba el proceso más de un minuto.
+    */
+    'bulk' => [
+        'max_items' => env('MK_BULK_MAX_ITEMS', 1000),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Search Settings
     |--------------------------------------------------------------------------
     */
