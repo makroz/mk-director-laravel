@@ -12,6 +12,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > `canMk()`**, y no avisa. El cableado correcto (`path repository` con symlink)
 > está en `docs/guides/ARRANQUE.md` del monorepo.
 
+## [UNRELEASED] — Un PDF que salía a buscar una dirección escrita en una celda
+
+### Security
+
+- **`mpdf/mpdf` sube a `^8.4`.** Con la 8.3, un texto con `@import url(http://…)` en una celda hacía que el servidor pidiera
+  esa dirección al armar el PDF, aunque el texto estuviera escapado (GHSA-h3fj-fhg5-f7x3). La 8.4.0 cierra otros 22 avisos.
+  Tu app necesita `composer update makroz/director-laravel mpdf/mpdf`: el lockfile del paquete no le llega.
+- **Si armás PDF propios con mPDF**, la 8.4 sólo lee `@import` dentro de `<style>`, no carga imágenes de más de 36 megapíxeles
+  que necesiten GD (`maxImagePixels`) y rechaza todo esquema de URL que no esté en `whitelistStreamWrappers`.
+
 ## [UNRELEASED] — Un alta masiva enorme
 
 ### Changed
